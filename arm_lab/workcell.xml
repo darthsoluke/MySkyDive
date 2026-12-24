@@ -1,0 +1,138 @@
+<mujoco model="MSD / workcell 01">
+  <compiler angle="radian" inertiafromgeom="true"/>
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="20" iterations="60"/>
+  <visual>
+    <global offwidth="1152" offheight="768"/>
+    <quality shadowsize="2048" offsamples="4"/>
+    <headlight ambient=".38 .41 .45" diffuse=".55 .55 .55" specular=".25 .25 .25"/>
+    <map znear=".01" zfar="8" shadowscale="1.5"/>
+  </visual>
+  <default>
+    <joint damping=".08" armature=".002"/>
+    <geom material="shell" density="550" contype="0" conaffinity="0" type="box"/>
+    <default class="link">
+      <geom contype="2" conaffinity="1"/>
+    </default>
+    <default class="mark">
+      <geom material="line" density="0"/>
+    </default>
+    <default class="pad">
+      <geom contype="2" conaffinity="1" material="rubber" friction="2 .01 .001" condim="4" solref=".004 1" solimp=".98 .999 .001"/>
+    </default>
+    <default class="bearing">
+      <geom type="cylinder" zaxis="0 1 0" material="joint"/>
+    </default>
+  </default>
+  <asset>
+    <material name="shell" rgba=".83 .88 .93 1" specular=".55" shininess=".55"/>
+    <material name="joint" rgba=".095 .13 .19 1" specular=".55" shininess=".5"/>
+    <material name="metal" rgba=".34 .43 .53 1" specular=".8" shininess=".75"/>
+    <material name="rubber" rgba=".028 .04 .058 1" specular=".1"/>
+    <material name="accent" rgba=".12 .87 .77 1" emission=".18"/>
+    <material name="orange" rgba="1 .38 .065 1" specular=".28"/>
+    <material name="line" rgba=".28 .36 .44 1"/>
+    <material name="desk" rgba=".175 .225 .29 1" specular=".2"/>
+    <material name="placemat" rgba=".055 .32 .31 1"/>
+    <material name="floor" rgba=".066 .09 .13 1" specular=".05"/>
+  </asset>
+  <worldbody>
+    <light pos="-.7 -.45 1.6" dir=".35 .25 -1" directional="true" diffuse=".73 .70 .65" specular=".24 .24 .24"/>
+    <light pos=".5 .6 .95" dir="-.4 -.5 -1" directional="true" diffuse=".35 .43 .56" castshadow="false"/>
+    <camera name="main" pos=".68 -1.17 .89" xyaxes=".870 .493 0 -.218 .385 .897" fovy="33"/>
+    <camera name="plan" pos="0 -.06 1.4" xyaxes="1 0 0 0 1 0" fovy="26"/>
+    <geom type="plane" pos="0 0 -.091" size="0 0 .01" material="floor"/>
+    <geom pos="0 .045 -.048" size=".475 .39 .042" material="joint"/>
+    <geom name="table" pos="0 .045 -.013" size=".47 .385 .013" material="desk" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1"/>
+    <geom pos="0 -.334 -.0002" size=".47 .005 .0003" material="metal"/>
+    <geom pos="-.461 .045 -.0002" size=".004 .38 .0003" material="metal"/>
+    <geom pos=".461 .045 -.0002" size=".004 .38 .0003" material="metal"/>
+    <geom pos=".0 -.346 -.029" size=".08 .001 .004" material="accent"/>
+    <geom pos="0 .31 .012" type="cylinder" size=".102 .012" material="rubber"/>
+    <geom pos="0 .31 .030" type="cylinder" size=".088 .010" material="metal"/>
+    <geom pos="0 .31 .042" type="cylinder" size=".083 .003" material="accent"/>
+    <replicate count="17" offset=".05 0 0"><geom class="mark" pos="-.40 -.293 .0001" size=".0007 .007 .0001"/></replicate>
+    <replicate count="9" offset="0 .05 0"><geom class="mark" pos="-.42 -.25 .0001" size=".007 .0007 .0001"/></replicate>
+    <replicate count="9" offset="0 .05 0"><geom class="mark" pos=".42 -.25 .0001" size=".007 .0007 .0001"/></replicate>
+    <geom class="mark" type="cylinder" material="rubber" size=".006 .002" pos="-0.436 -0.307 .0001"/>
+    <geom class="mark" type="cylinder" material="rubber" size=".006 .002" pos="-0.436 0.398 .0001"/>
+    <geom class="mark" type="cylinder" material="rubber" size=".006 .002" pos="0.436 -0.307 .0001"/>
+    <geom class="mark" type="cylinder" material="rubber" size=".006 .002" pos="0.436 0.398 .0001"/>
+    <body name="base" pos="0 .31 .14" gravcomp="1">
+      <joint name="yaw" axis="0 0 1" range="-2.9 -.22"/>
+      <geom type="cylinder" size=".077 .027" pos="0 0 -.067"/>
+      <geom type="cylinder" size=".057 .031" pos="0 0 -.03" material="joint"/>
+      <geom class="bearing" size=".061 .065"/>
+      <geom class="bearing" size=".048 .068" material="shell"/>
+      <geom class="bearing" size=".033 .069" material="metal"/>
+      <body name="upper" gravcomp="1">
+        <joint name="shoulder" axis="0 -1 0" range="-.1 2.2"/>
+        <geom class="link" size=".155 .039 .042" pos=".155 0 0"/>
+        <geom pos=".155 0 .042" size=".09 .029 .002" material="metal"/>
+        <geom pos=".155 0 -.042" size=".1 .029 .002" material="joint"/>
+        <geom pos=".073 0 0" size=".008 .04 .043" material="joint"/>
+        <geom pos=".086 0 0" size=".003 .04 .043" material="accent"/>
+        <geom class="bearing" pos=".31 0 0" size=".054 .052"/>
+        <geom class="bearing" pos=".31 0 0" size=".042 .055" material="shell"/>
+        <geom class="bearing" pos=".31 0 0" size=".032 .057" material="metal"/>
+        <geom class="bearing" pos=".31 0 0" size=".015 .058" material="rubber"/>
+        <body name="forearm" pos=".31 0 0" gravcomp="1">
+          <joint name="elbow" axis="0 -1 0" range="-2.8 .1"/>
+          <geom class="link" size=".145 .032 .033" pos=".145 0 0"/>
+          <geom size=".084 .022 .003" pos=".145 0 .033" material="joint"/>
+          <geom size=".053 .007 .004" pos=".148 0 .033" material="accent"/>
+          <geom pos=".227 0 0" size=".009 .033 .034" material="metal"/>
+          <geom class="bearing" pos=".29 0 0" size=".042 .041"/>
+          <geom class="bearing" pos=".29 0 0" size=".032 .044" material="metal"/>
+          <geom class="bearing" pos=".29 0 0" size=".018 .045" material="joint"/>
+          <body name="wrist" pos=".29 0 0" gravcomp="1">
+            <joint name="pitch" axis="0 -1 0" range="-1.6 2"/>
+            <geom type="cylinder" size=".034 .022" pos="0 0 -.025" material="shell"/>
+            <geom type="cylinder" size=".035 .004" pos="0 0 -.045" material="accent"/>
+            <body name="tool" gravcomp="1">
+              <joint name="roll" axis="0 0 1" range="-1.6 1.6"/>
+              <geom type="cylinder" size=".036 .007" pos="0 0 -.056" material="metal"/>
+              <geom class="link" pos="0 0 -.073" size=".028 .067 .013" material="joint"/>
+              <geom pos=".028 0 -.073" size=".001 .047 .005" material="metal"/>
+              <geom pos=".03 0 -.073" size=".002 .017 .003" material="accent"/>
+              <site name="tcp" pos="0 0 -.125" size=".001" rgba="0 0 0 0"/>
+              <body name="left" pos="0 -.006 -.104" gravcomp="1">
+                <joint name="left_slide" type="slide" axis="0 -1 0" range="0 .047" damping="3" armature=".03"/>
+                <geom pos="0 0 .007" size=".019 .006 .016" material="metal"/>
+                <geom class="pad" name="left_pad" size=".018 .006 .019" pos="0 0 -.021"/>
+              </body>
+              <body name="right" pos="0 .006 -.104" gravcomp="1">
+                <joint name="right_slide" type="slide" axis="0 1 0" range="0 .047" damping="3" armature=".03"/>
+                <geom pos="0 0 .007" size=".019 .006 .016" material="metal"/>
+                <geom class="pad" name="right_pad" size=".018 .006 .019" pos="0 0 -.021"/>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+    <body name="goal" mocap="true" pos=".17 -.10 0">
+      <geom pos="0 0 .0002" size=".069 .069 .0002" material="placemat"/>
+      <geom pos=".068 0 .0006" size=".002 .07 .0002" material="accent"/>
+      <geom pos="-.068 0 .0006" size=".002 .07 .0002" material="accent"/>
+      <geom pos="0 .068 .0006" size=".07 .002 .0002" material="accent"/>
+      <geom pos="0 -.068 .0006" size=".07 .002 .0002" material="accent"/>
+      <geom pos="0 0 .0006" size=".001 .015 .0002" material="accent"/>
+      <geom pos="0 0 .0006" size=".015 .001 .0002" material="accent"/>
+    </body>
+    <body name="block" pos="-.16 -.10 .023">
+      <freejoint/>
+      <geom name="cube" size=".023 .023 .023" material="orange" mass=".080" contype="1" conaffinity="3" condim="4" friction="1.3 .005 .001" solref=".004 1"/>
+      <geom pos="0 0 .02305" size=".011 .003 .0001" material="shell" mass="0"/>
+      <geom pos="0 0 .02305" size=".003 .011 .0001" material="shell" mass="0"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <position joint="yaw" kp="900" dampratio="1"/>
+    <position joint="shoulder" kp="1300" dampratio="1"/>
+    <position joint="elbow" kp="900" dampratio="1"/>
+    <position joint="pitch" kp="350" dampratio="1"/>
+    <position joint="roll" kp="125" dampratio="1"/>
+    <position joint="left_slide" kp="2500" kv="21" forcerange="-16 16"/>
+    <position joint="right_slide" kp="2500" kv="21" forcerange="-16 16"/>
+  </actuator>
+</mujoco>

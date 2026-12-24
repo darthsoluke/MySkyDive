@@ -1,0 +1,81 @@
+name: Native robot lab
+on:
+  push:
+    branches: [main, integration/robotics-portable]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: 0
+      CARGO_TERM_COLOR: never
+      LIBGL_ALWAYS_SOFTWARE: 1
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: arm_lab/requirements*.txt
+      - name: Linux graphics and audio libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config patchelf xvfb xauth libgl1-mesa-dri libglx-mesa0 libxcb-cursor0 libxcb-icccm4 libxcb-xinerama0 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 libxcb-shape0 libxkbcommon-x11-0
+      - name: Install runtime
+        run: |
+          rustup default stable
+          rustc -V
+          python -m pip install --only-binary=:all: -r arm_lab/requirements-portable.txt
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: rust-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: rust-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}-
+      - name: Robot, vision and physics
+        run: |
+          python arm_lab/robot_test.py
+          python arm_lab/vision_test.py
+          python arm_lab/test_plant.py
+          python arm_lab/test_dexterity.py
+      - name: Native Rust tests and executables
+        run: |
+          cargo test --workspace --release --locked
+          cargo build --workspace --release --locked
+      - name: Build and exercise the application
+        shell: bash
+        run: |
+          bash arm_lab/build-unix.sh
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a dist/portable/MSD-WetLab/MSD-WetLab --self-test
+          else
+            dist/portable/MSD-WetLab.app/Contents/MacOS/MSD-WetLab --self-test
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MSD-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            dist/portable/*.zip
+            dist/portable/*.tar.gz
+          retention-days: 14

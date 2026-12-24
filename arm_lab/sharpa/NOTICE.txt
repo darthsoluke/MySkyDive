@@ -1,0 +1,12 @@
+Sharpa Wave W01, left and right hand models
+Copyright 2025 Sharpa Group
+Apache License 2.0 (see LICENSE.txt and Apache-2.0.txt)
+
+Upstream project: https://github.com/sharpa-robotics/sharpa-urdf-usd-xml
+Source revision: 8007f8aba499373bf6cae0e5c2d8fd10148cae36
+Model directories: wave_01/left_sharpa_wave and wave_01/right_sharpa_wave
+
+The two MJCF descriptions and their referenced STL files in these directories
+are unmodified upstream files. MSD displays the visual meshes in centimetres
+with its own materials and wrist mounts. The separate sharpa_pair.xml file
+adapts the collision models and joint configuration for a paired simulation.

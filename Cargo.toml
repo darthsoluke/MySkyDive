@@ -1,0 +1,104 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/skydive-protocol",
+    "crates/skydive-media",
+    "crates/skydive-transport",
+    "crates/skydive-input",
+    "crates/skydive-overlay",
+    "crates/skydive-safety-storage",
+    "crates/skydive-providers",
+    "crates/skydive-runtime",
+    "crates/skydive-cli",
+    "crates/skydive-gui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# Internal crates
+skydive-runtime = { path = "crates/skydive-runtime" }
+skydive-protocol = { path = "crates/skydive-protocol" }
+skydive-media = { path = "crates/skydive-media" }
+skydive-transport = { path = "crates/skydive-transport" }
+skydive-input = { path = "crates/skydive-input" }
+skydive-overlay = { path = "crates/skydive-overlay" }
+skydive-safety-storage = { path = "crates/skydive-safety-storage" }
+skydive-providers = { path = "crates/skydive-providers" }
+
+# Core async & serialization
+tokio = { version = "1.44", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+bytes = "1"
+futures-util = "0.3"
+async-trait = "0.1"
+parking_lot = "0.12"
+chrono = { version = "0.4", features = ["serde"] }
+base64 = "0.22"
+url = "2"
+http = "1"
+dirs = "6"
+clap = { version = "4", features = ["derive"] }
+
+# Networking & HTTP/WS
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+axum = "0.8"
+
+# Crypto & local persistence (zero OpenSSL / external C SDK deps)
+rusqlite = { version = "0.34", features = ["bundled"] }
+aes-gcm = "0.10"
+hkdf = "0.12"
+sha2 = "0.10"
+rand = "0.8"
+
+# Audio & Windows native APIs
+cpal = "0.15"
+jpeg-encoder = "0.7"
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Security_Cryptography",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Accessibility",
+    "Win32_System_Com",
+    "Win32_System_Variant",
+    "Win32_System_Ole",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# TUI & Portable Cross-Platform GUI (Windows / macOS / Linux)
+ratatui = "0.29"
+crossterm = "0.28"
+eframe = { version = "0.38", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "accesskit",
+    "clipboard",
+    "links",
+    "system_fonts",
+    "wayland",
+    "x11",
+] }
+egui = "0.38"
+
+# Pure-Rust WebRTC (optional feature in skydive-transport for fast default builds, also tested directly)
+webrtc = "0.12"

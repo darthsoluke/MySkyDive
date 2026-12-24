@@ -1,1 +1,129 @@
-# MySkyDive
+# MySkyDive · Windows 桌面助手
+
+MySkyDive 使用 Rust 编写，支持 GUI、CLI、终端界面和本地 MCP 服务。Gemini Live 模式在一次任务中复用一条 WebSocket 连接。画面采集、网络收发、语音和键鼠执行分别调度。执行动作期间仍可发送画面、接收模型事件和停止请求。
+
+## 机械臂实验
+
+[MSD Wet Lab 操作说明](arm_lab/WetLab.md) · [物理环境](arm_lab/wet_cell.py) · [独立硬件光追](arm_lab/dxr/) · [模型规划入口](crates/skydive-runtime/src/lab.rs)
+
+解压湿实验室完整包，启动 `MSD-WetLab.exe`。选中样品后输入“夹起它，称重、测透光率，然后放回原位”。也可以说“扔掉手里的东西”或“帮我叠衣服”。右键可对场景对象执行具体操作、破坏和修复。点击「底盘」或 Shift + 左键点击地面控制 G1 移动。仿真使用 MuJoCo 和独立 DirectX 12 DXR 渲染器。G1 模型和改编资产遵循 [CC BY-NC-SA 4.0](arm_lab/LICENSE-GenieSimAssets.txt)。
+
+从根目录运行 `powershell -File arm_lab/build.ps1 -WetLab` 构建。开发环境为 Python 3.13、Rust stable、Visual Studio C++ 及 Windows 10.0.26100.0 SDK。构建脚本位于 `arm_lab/dxr/build.ps1`。程序自带已转换的智元网格。重新转换时将原始 G1_120s 目录完整放到 `target/genie/G1_120s`，用带 usd-core 的 Python 执行 `arm_lab/import_g1.py`。
+
+[MSD Arm Lab 操作说明](arm_lab/README.md) · [MuJoCo 场景](arm_lab/workcell.xml) · [MSD 控制入口](crates/skydive-runtime/src/arm.rs)
+
+解压 Arm Lab 完整包，双击 `MSD-ArmLab.exe`。模型按步接收仿真画面与传感器，输出末端位移目标和开合指令。桌面版的 Live 开关不影响机械臂。实验提供手动、DeepSeek 单步、自动和实测回放模式。
+
+## 快速开始
+
+解压 Windows 发布包，双击 `Start-DeepSeek.cmd` 进入 DeepSeek V4.1 Flash 1214，双击 `Start-Duplex.cmd` 进入 Gemini 4 Live。从源码构建时使用下面的命令。
+
+```powershell
+cargo build --workspace --release --locked
+.\target\release\myskydive-gui.exe --deepseek
+```
+
+两个启动器都以 Dry-Run 打开，默认步间延时为 0 ms。在左上角切换模型，编辑后按 Save 保存。DeepSeek 的 Ping 只发送合成图，并检查流式响应中有没有有效指令。
+
+使用 Google 官方服务时，Gemini Live 可以使用已保存在 Google AI Studio 直连配置里的密钥。新机器请填写自己的密钥或设置 `GEMINI_API_KEY`。Windows 版 GUI 保存配置时使用当前用户的 DPAPI 保护 API 密钥和 MCP 令牌。旧版配置在下次保存时转换。共享配置请使用脱敏导出。
+
+| 模式 | 画面 | 键盘和鼠标 |
+|---|---|---|
+| Dry-Run | 本地合成画面 | 模拟 |
+| Observe | 真实主屏 | 模拟 |
+| Live | 真实主屏 | 实际操作 |
+
+选用云端视觉模型时，Observe 和 Live 会把主屏截图发给所选服务。第一次建议选择 Observe，输入“请圈出任务栏上的开始按钮，然后停止”。切换为 Live 后，普通移动鼠标不会暂停读屏、推理或打字。如果与自动鼠标动作冲突，程序让出指针，停稳 300 毫秒后自动重新观察。点击、滚轮、按键或在程序按住鼠标时介入会暂停任务。点“继续”后重新观察，双击 Esc 或点红色按钮会停止。确认弹窗出现时可以操作批准或取消按钮。
+
+调节图标打开参数面板。Voice 默认关闭，勾选后仅在 Gemini Live 任务期间启用麦克风上行和语音播放，建议佩戴耳机。语音被打断时会停止当前操作。眼睛图标显示最新预览，时间线列出指令与耗时。需要看小字时可选择 HD。标注窗口在独立线程处理消息，任务结束后关闭。等待新画面超过 5 秒或检查控件超时会停止本轮，避免依据旧截图执行。
+
+## 浏览器搜索与焦点
+
+在 Live 模式下，明确要求上网查询时，如果 Chrome 已在前台或可复用，程序会优先用快捷键定位地址栏。已有普通网页时默认在新标签页开始，避免覆盖原网页。在新标签页焦点不在地址栏时，程序会先按 Ctrl+L，再读取地址栏状态。确认可编辑后才允许输入搜索词。输入后会核对实际内容，等待下一步指令。
+
+点击前会分别核对窗口、页面和鼠标下的控件。若目标变化，旧动作会被丢弃，再看一次当前画面。仍不稳定时会提示等待页面稳定。只有需要键盘输入却没有找到可编辑控件时，才会提示将光标放入输入框。
+
+## 接管、窗口限制与任务结果
+
+- 在参数面板的「目标窗口」填写标题片段，例如 `Google Chrome`。标题不匹配时会暂停，点击前还要核对指针下的窗口和控件。这个选项限制操作对象。画面仍覆盖主屏，其他窗口里有隐私内容时请先收起。MySkyDive 会遮挡自己控制栏在上传画面中的区域。
+- 任务运行时点「暂停」或直接接管键鼠，程序会释放按键、丢弃当前批次并关闭这段实时连接。手动完成登录或调整焦点后，点「继续」。任务目标和已完成的步骤保留在本次进程内，程序用新截图继续。检测到同一中断指令再次出现会停止重放。双击 Esc 是终止任务。
+- 模型每次观察最多下发 5 条有效指令。一次点击、输入、快捷键等改变界面的操作会结束旧批次，允许跟随的显式等待或高清观察。后续输入要依据新画面。点击后的等待从动作落地开始计时，程序也会比较前台窗口、字段与局部画面。
+- 新版使用 Windows UI Automation 读取焦点与字段状态。已有内容一致时跳过填写，非空普通字段需要任务中明确要求替换。长文本和替换使用控件写入，普通短文本按键输入。密码控件、已识别的登录和验证页面会暂停。自绘控件、远程桌面和部分浏览器页面可能不提供这些属性，无法核对输入目标时请手动处理。界面没有暴露的敏感区域仍需自行保护。
+- 「已核实」需要本地证据，例如真实字段回读匹配，或创建公开 GitHub 仓库时，当前页地址、标题和 Public 标志符合目标。只收到模型的完成说明会显示「模型报告完成」，遇到提交待核实、登录、无进展、中断和上限分别显示对应状态。自动检查不会重新提交未核实的建仓请求。
+- 每日操作轨迹在 `%LOCALAPPDATA%\myskydive\activity\YYYY-MM-DD.jsonl`。按 task 和 step 对齐观察、派发、执行、页面反馈、暂停及结束原因。轨迹记录控件类型、坐标、字符数和时间，不写截图、输入原文或密钥。显式请求的 CLI JSON 报告仍包含原任务和模型回复，分享前需要检查。
+
+## 命令行
+
+在解压目录内运行。DeepSeek 官方接口使用 `https://api.deepseek.com/chat/completions` 和 `deepseek-flash`。当前版本对应 [V4.1 Flash 1214](https://api-docs.deepseek.com/zh-cn/news/news261214/)，官方模型别名可能随服务更新。每步把最新截图随任务发出，边接收 SSE 边执行完整指令，关闭思考。详见[官方图片输入格式](https://api-docs.deepseek.com/zh-cn/guides/vision/)。
+
+Windows 的 CLI 和 GUI 可以共用本机保存的官方 DeepSeek Key。CLI 显式设置的 `DEEPSEEK_API_KEY` 优先。要把当前环境变量中的 Key 加密保存到本机并选中该模型，可在 GUI 关闭时运行 `.\myskydive.exe configure-deepseek`。在其他电脑上需要另行配置密钥。
+
+```powershell
+.\myskydive.exe self-check
+.\myskydive.exe agent "向下滚动" --provider mock:demo
+.\myskydive.exe agent "查看浏览器当前页" --target-window "Google Chrome" --observe-only --json
+.\myskydive.exe agent "在记事本的空白文档中输入 Hello" --live --overlay
+.\myskydive.exe agent "帮我找到窗口里的搜索按钮" --observe-only --voice
+.\myskydive.exe ui
+.\myskydive.exe mcp
+.\myskydive.exe mcp --http 18766
+```
+
+`agent` 默认选用 `deepseek:deepseek-flash`，加入 `--voice` 后默认改用 `gemini-live:gemini-4-live`，需设置 `GEMINI_API_KEY`。也可用 `--provider` 明确指定。未指定 `--live` 或 `--observe-only` 时使用合成画面。通过 `--max-steps` 限制回合数，`--step-delay-ms` 设置动作后额外等待时间。交互终端会请求本地批准。使用 JSON、stdio MCP 或无交互终端时，需要批准的动作暂停执行。远端 `session_resume` 无权批准。
+
+MCP HTTP 只在 127.0.0.1 上监听，CLI 需要设置 `MYSKYDIVE_MCP_TOKEN` 或传入 `--token`。在 GUI 的 Activity 面板启动服务时，服务沿用启动时选择的桌面模式。Live 下先调用 `desktop_observe` 获取以图片像素表示的坐标，再调用 `desktop_act`。当返回 `observe_required` 时先重新观察，人工接管后需显式恢复并重新取图。停止后重新启动服务可开始新会话。
+
+## 快捷键和中断
+
+`hotkey win` 和 `press win` 均可按下并释放 Windows 键。组合键可以写成 `hotkey win+r`、`hotkey ctrl l` 或 `press ctrl+l`。键名无效时整组停止，避免只触发一半的组合键。收到被截断的流式响应时，已经完成的动作会保留，未收完整的指令会丢弃。
+
+## 性能与数据流
+
+- Windows 采集主屏使用 GDI，采集目标约 15 fps。消费者只保留最新帧。操作结束后会等到操作之后开始采集的新帧。
+- Gemini Live 的任务首帧随请求发送，动作后的新截图随工具结果回传。后台视频每秒最多发送一张变化画面。语音输入按 20 ms 调度，16 kHz 单声道 PCM 上行、24 kHz PCM 下行。
+- `--json` 输出的 `first_action_ms` 在任务层包含首次采集与建连，步骤层从该步开始推理计时。`observations` 统计观察次数，`steps_completed` 统计已完成的步骤，`paused_ms` 是暂停时间。`frames_captured` 是本地采集数，`frames_sent` 统计发出的视觉附件与视频帧。两者分别反映本地采集和模型上行。
+- 滚动、标签切换和缩放等明确的短指令可以在本地执行。普通 HTTP/SSE 模型逐步请求推理。Gemini Live 和 OpenAI Realtime 使用持久 WebSocket。独立的 WebRTC 模块和本地信令网关供协议开发使用。
+- 自动操作涉及支付、删除或提交时请留意确认提示。当前审查使用命令和文本规则，普通点击本身无法完整表达目标控件的含义。
+
+## 构建与测试
+
+```powershell
+cargo test --workspace --locked
+cargo check -p skydive-transport --features webrtc-native --locked
+cargo build --workspace --release --locked
+```
+
+## Architecture & Workspace Layout
+
+```text
+myskydive/
+├── Cargo.toml
+└── crates/
+    ├── skydive-protocol/         # Shared contract: SkydiveEvents/1, 33 commands, 34 symbolic hotkeys,
+    │                             # 9 reasoning efforts, streaming DSL parser, dual-coord math & bitrate formula
+    ├── skydive-media/            # Dual-tier 32x32 TileBudgetScaler (768/2048/4096), H.264 Annex-B dual SEI
+    │                             # (Timing + View + EPB escaping), 112px MultiDisplayCompositor + peek +
+    │                             # DisplayFrameFence, DXGI/GDI/Synthetic capturers, pure-uplink 48kHz audio + 6-state MicFsm
+    ├── skydive-transport/        # POST /realtime/sd client, 6 WebRTC Field Trials parser, 0-RTT ReservationPool,
+    │                             # Windows Proxy+TUN conflict diagnostics, RTCP SR->NTP mapper, 1024-pkt RTP ring,
+    │                             # pre-negotiated dcid=0 channel, axum local gateway, optional `webrtc-native` (webrtc-rs 0.12)
+    ├── skydive-input/            # Cursor kinematics (2600/5200 pt/s log calibration + fast teleport + accel curve),
+    │                             # Win32 SendInput (SKYDIVE_INPUT_MAGIC tag) + 4 pointer backends, 34 symbolic hotkeys,
+    │                             # 3-channel interruption + selective release + NACK + stale_context + double-Esc,
+    │                             # reverse virtual focus router (Secure Input fallback), dual-stream executor (LiveTyping 0.25ms, ClickPacing, elapsed_credit)
+    ├── skydive-overlay/          # Click-through topmost Win32 layered overlay (WDA_EXCLUDEFROMCAPTURE),
+    │                             # 12-color palette, pure-Rust RGBA rasterizer, 12 vector/canvas primitives (max 32 canvases),
+    │                             # 11 tools x 10 gestures raster ink engine (4x playback), streaming begin/delta/ready/cancelled previews
+    ├── skydive-safety-storage/   # Sync two-tier safety stack (Tier-1 4-domain probe + Tier-2 review, 0.2308 threshold,
+    │                             # secret redaction, irreversible confirm gate), HKDF-SHA256 + AES-256-GCM + Windows DPAPI,
+    │                             # `*** Begin Patch` VFS engine, SQLite WAL (8 MiB blob cap, 7 MiB snapshot cap, lazy pagination)
+    ├── skydive-providers/        # Read-only ~/.codex/auth.json loader, 12-vendor router (incl. Gemini 4 Neon),
+    │                             # offline MockSkydiveProvider, SSE line-streaming adapter, Realtime WS, MCP server (6 tools)
+    ├── skydive-runtime/          # Shared capture, control, interruption and MCP runtime
+    ├── skydive-cli/              # Unified CLI/TUI binary `myskydive.exe` (run, agent loop, doctor, bench, gateway, mcp, ui)
+    └── skydive-gui/              # Portable cross-platform GPU GUI `myskydive-gui.exe` (eframe/egui, Win/macOS/Linux)
+```
+
+## License
+
+MIT OR Apache-2.0

@@ -1,0 +1,45 @@
+"""Offline verification run by the portable builders inside the installed application."""
+
+import json
+import subprocess
+import sys
+from time import monotonic_ns
+
+import numpy as np
+from PyQt6.QtWidgets import QApplication
+from robot_io import JointState
+from vision import Vision
+
+
+def check(window, bin_dir):
+    program = bin_dir / ("myskydive.exe" if sys.platform == "win32" else "myskydive")
+    status = subprocess.run(
+        [str(program), "lab"],
+        input='{"id":1,"op":"providers"}\n',
+        capture_output=True,
+        encoding="utf8",
+        timeout=15,
+        check=True,
+    )
+    assert len(json.loads(status.stdout)["providers"]) == 4
+    import cv2
+
+    sample = np.zeros((12, 24, 3), "u1")
+    with Vision(None) as camera:
+        camera.latest.publish(cv2.cvtColor(sample, cv2.COLOR_BGR2RGB))
+        state = JointState(1, monotonic_ns(), np.zeros((2, 29)), np.zeros((2, 29)))
+        assert camera.pair(state) is not None
+    window.show()
+    QApplication.processEvents()
+    for index in (0, 1, 6, 5):
+        if index == 6:
+            window.prepare("puzzle")
+        if index == 5:
+            window.prepare("pen")
+        window.views.setCurrentIndex(index)
+        QApplication.processEvents()
+        view = window.view
+        assert view.rgba.shape == (1200, 1920, 4)
+        assert np.ptp(view.rgba[::10, ::10, 1]) > 64
+        assert view.renderer.pick(960, 600) is not None
+    window.close()

@@ -1,0 +1,42 @@
+QWidget {font-family:"Microsoft YaHei UI";font-size:14px;color:#f2eef5;background:#060608}
+QLabel {background:transparent}
+QLabel#title {font:600 18px "Cascadia Mono","Consolas";color:#fff7fe}
+QLabel#sub {font:15px "Cascadia Mono","Consolas";color:#b591dc}
+QLabel#meta {color:#ac9abf;font:13px "Cascadia Mono","Consolas"}
+QLabel#body {color:#cabeda;font-size:13px}
+QLabel#selected {font-size:16px;font-weight:600;color:#fff0fa}
+QLabel#result {font:600 16px "Cascadia Mono","Consolas";color:#70f1f3}
+QLabel#status {color:#c6bacc;font-size:13px}
+QLabel#error {color:#ff9984}
+QLabel#chevron {font:700 25px "Consolas"; color:#ff65c1}
+QPushButton,QComboBox {background:#130d1a;border:1px solid #4e375d;padding:6px 12px;min-height:20px;border-radius:2px}
+QPushButton:hover,QComboBox:hover{background:#25182e;border-color:#fc5fbe}
+QPushButton:pressed {background:#41144a}
+QPushButton:disabled {color:#79736c;background:#110c14;border-color:#383532}
+QPushButton#go {background:#fa63bd;border:none;min-width:42px;min-height:40px;padding:0;font-size:23px;color:#08050e;font-weight:700;border-radius:2px}
+QPushButton#go:hover {background:#ffb2df}
+QPushButton#go:disabled {background:#4a2841;color:#deaed7}
+QPushButton#stop {background:#401931;border-color:#bf4877;color:#ff8fc0}
+QPushButton#flat, QComboBox#flat {background:transparent; border:1px solid transparent;color:#e2ddec}
+QPushButton#flat:hover, QComboBox#flat:hover {background:#201225;color:#fff4e5}
+QPushButton#small {padding:4px 9px;font-size:13px;min-height:20px}
+QComboBox {padding-right:20px}
+QComboBox QAbstractItemView {background:#100b14;border:1px solid #422255;selection-background-color:#562356;padding:7px}
+QFrame#panel {background:transparent;border:none}
+QFrame#panel QLabel#selected {color:#ffdf62;font-size:17px;font-weight:600}
+QFrame#panel QLabel#meta {color:#a6cbda;font:13px "Consolas"}
+QFrame#panel QPushButton#small,QFrame#panel QPushButton#small:enabled {color:#d6eff5;background:#102029;border:1px solid #30515a;padding:5px 8px}
+QFrame#panel QPushButton#small:hover {color:#ffdf62;border:1px solid #ffda41}
+QFrame#panel QPushButton#small:disabled {color:#607584;border:1px solid #27383f}
+QFrame#composer {background:#0d0a11;border:1px solid #634166;border-radius:2px}
+QLineEdit {border:none;background:transparent;font-size:16px;padding:7px;selection-background-color:#892764}
+QToolTip {color:#fff3de;background:#332d29;border:1px solid #6f5e53;padding:6px}
+
+QFrame#composer {border-top:1px solid #fc5fbe;}
+
+
+QMenu {background:#0d1017;color:#e2eef8;border:1px solid #543451;padding:5px}
+QMenu::item {padding:6px 22px 6px 14px;}
+QMenu::item:selected {background:#502547;color:#ff8fcf}
+QMenu::item:disabled {color:#77ebdc}
+QMenu::separator {height:1px;background:#3d3046;margin:4px 6px}

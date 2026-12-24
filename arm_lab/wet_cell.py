@@ -1,0 +1,583 @@
+"""Contact-driven G1 wet bench. Coordinates are millimetres relative to the table."""
+
+from dataclasses import dataclass
+
+import mujoco as mj
+import numpy as np
+from body_motion import BodyMotion
+from dexterity import Dexterity
+from free_motion import FreeMotion
+from g1 import G1, ORIGIN, WORLD
+from garment import Garment
+from plant import CLOSED, HOME, OPEN
+from room_tasks import RoomTasks
+
+
+@dataclass(frozen=True)
+class Item:
+    name: str
+    body: str
+    height: int
+    grasp: int
+    description: str
+
+
+ITEMS = {
+    "cube": Item("橙色校准块", "block", 46, 23, "46 mm 立方体，用于测试夹取和定位。"),
+    "jar": Item("青色样品罐", "jar", 60, 26, "直径 50 mm，密封盖，内含模拟液体。"),
+    "bottle": Item("琥珀瓶", "bottle", 78, 30, "直径 46 mm，带瓶盖，夹持位置在瓶身。"),
+}
+STATIONS = {f"station_{k}": np.array([x, -138, 0]) for k, x in zip("abc", (-170, 0, 170))}
+STATION_NAMES = {"station_a": "A 放置区", "station_b": "B 天平", "station_c": "C 透光检测区"}
+INSTRUMENTS = {"weigh": "station_b", "optical": "station_c"}
+# Effective attenuation in inverse millimetres for fictional sample + vessel at 525 nm.
+ATTENUATION = {"jar": 0.008, "bottle": 0.046}
+CLEAR = 150
+
+
+def move(x, y, z):
+    return {"op": "move", "x": x, "y": y, "z": z}
+
+
+class WetCell(RoomTasks, BodyMotion, FreeMotion, G1):
+    model = "wet.xml"
+
+    def reset(self):
+        mj.mj_resetData(self.m, self.d)
+        self.bodies = {key: self.d.body(item.body) for key, item in ITEMS.items()}
+        self._geom_item = {
+            i: key
+            for key, body in self.bodies.items()
+            for i in np.flatnonzero(self.m.geom_bodyid == body.id)
+        }
+        self.world.reset()
+        self.update_obstacles()
+        for gid in self._geom_item:
+            self.m.geom_contype[gid] = 1
+            self.m.geom_conaffinity[gid] = 3
+        self.reset_body()
+        self.reset_motion()
+        self.fabric = False
+        self.dex = Dexterity()
+        self.world.precision = None
+        self.shirt = Garment()
+        self.cloth_ticks = 0
+        self.last_throw = None
+        self.p = np.array(HOME, dtype=float)
+        self.jaw = OPEN
+        self.d.qpos[:7] = self.inverse(self.p)
+        self.d.qpos[7:9] = OPEN
+        self.d.ctrl[:9] = self.d.qpos[:9]
+        self.d.qpos[9:11] = [-0.170, 0.008]
+        mj.mj_step(self.m, self.d, nstep=125)
+        self.reset_hands()
+        self.homes = {key: self.position(key).round(1) for key in ITEMS}
+        self.results = []
+        self.measuring = None
+        self.step_index = 0
+        self.success = self.busy = False
+        self.contact_count = self._lost = 0
+        self.active = self.error = self.held = self._plan = None
+        self.status = "就绪"
+
+    def transforms(self):
+        poses = self.robot_poses()
+        for key, b in self.bodies.items():
+            poses[key] = (ORIGIN + WORLD @ b.xpos, WORLD @ b.xmat.reshape(3, 3))
+        for key, p in STATIONS.items():
+            poses[key] = (ORIGIN + WORLD @ p * 0.001, WORLD)
+        poses.update(self.dex.poses(self))
+        return self.pack_poses(poses)
+
+    def position(self, key):
+        return self.bodies[key].xpos * 1000
+
+    def occupant(self, target):
+        xy = STATIONS[target][:2]
+        for key, item in ITEMS.items():
+            if self.world.objects[key].damage:
+                continue
+            p = self.position(key)
+            if p[2] < item.height / 2 + 3 and np.max(abs(p[:2] - xy)) < 56:
+                return key
+        for key in self.world.changed:
+            obj = self.world.objects[key]
+            if (
+                key in self.scene.props
+                and not obj.damage
+                and obj.base[2] < 4
+                and np.max(abs(obj.base[:2] - xy)) < 56
+            ):
+                return key
+        return None
+
+    def objects(self, only=None):
+        rows = [
+            {
+                "id": "shirt",
+                "name": "棉质 T 恤",
+                "role": "cloth",
+                "description": "可抓取和折叠的柔性网格。",
+                "held": self.shirt.attached,
+                "active": self.fabric,
+            }
+        ]
+        for key, item in ITEMS.items():
+            rows.append(
+                {
+                    "id": key,
+                    "name": item.name,
+                    "role": "movable",
+                    "active": not (self.fabric or self.dex.mode),
+                    "in_bin": self.in_bin(key),
+                    "description": item.description,
+                    "position_mm": self.position(key).round(1).tolist(),
+                    "home_mm": self.homes[key].tolist(),
+                    "height_mm": item.height,
+                    "grasp_z_mm": item.grasp,
+                    "held": self.held == key,
+                }
+            )
+        for key, p in STATIONS.items():
+            rows.append(
+                {
+                    "id": key,
+                    "name": STATION_NAMES[key],
+                    "role": "target",
+                    "description": {
+                        "station_a": "112 × 112 mm 定位区，可放置一件物品。",
+                        "station_b": "物品稳定后，对支撑力采样 0.5 秒，计算质量。",
+                        "station_c": "用 525 nm 模拟光束测量透光率。",
+                    }[key],
+                    "position_mm": p.tolist(),
+                    "occupied_by": self.occupant(key),
+                }
+            )
+        catalog = {row["id"]: row for row in self.world.catalog(only)}
+        for key, ops in (("pen", ["spin"]), ("puzzle", ["twist", "scramble"])):
+            if key in catalog:
+                catalog[key].update(
+                    active=self.dex.mode == key,
+                    actions=ops,
+                    state="就绪" if self.dex.mode == key else "可切换",
+                )
+        for row in rows:
+            if row["id"] in catalog:
+                catalog[row["id"]].update(row)
+        return list(catalog.values())
+
+    def in_bin(self, key):
+        x, y, z = self.position(key)
+        return bool(abs(x) < 210 and -765 < y < -455 and -750 < z < -275)
+
+    def state(self):
+        return {
+            "tcp_mm": self.tcp.round(1).tolist(),
+            "gap_mm": round(float(self.gap), 1),
+            "held": "shirt" if self.shirt.attached else self.held or self.world.carried,
+            **self.mobility_state(),
+            **self.motion_state(),
+            **self.dex.telemetry(self),
+            **self.body_state(),
+            "workspace": self.dex.mode or ("cloth" if self.fabric else "wet"),
+            "last_throw": self.last_throw,
+            "finger_push_mm": self.world.pushed.copy(),
+            "damaged": [key for key in self.world.changed if self.world.objects[key].damage],
+            "pad_contacts": self.contact_count,
+            "jaw_open": self.jaw == OPEN,
+            "busy": self.busy,
+            "status": self.status,
+            "measuring": self.measuring,
+            "step_index": self.step_index,
+            "results": self.results.copy(),
+            "homes_mm": {key: p.tolist() for key, p in self.homes.items()},
+        }
+
+    def start(self, plan):
+        if self.busy:
+            raise ValueError("请先停止当前任务")
+        self.busy = True
+        self.error = None
+        self.world.pushed.clear()
+        self._plan = self._sequence(plan)
+        self._next()
+
+    def stop(self):
+        self.busy = False
+        self.active = self._plan = self.measuring = None
+        self.status = "已停止"
+
+    def _fail(self, reason):
+        self.stop()
+        self.error = self.status = reason
+
+    def _next(self):
+        try:
+            action = next(self._plan)
+            if action is None:
+                # A measurement yields once per physics tick while the servos hold still.
+                return
+            if action["op"] == "hand":
+                self.active = self.hand_action(action)
+            elif action["op"] == "body" or action.get("arm") == "left":
+                self.active = self.body_action(action)
+            else:
+                self.command(action)
+        except StopIteration:
+            self._plan = None
+            self.busy = False
+            self.status = (
+                "已夹持" + self.scene.objects[self.world.carried]["name"]
+                if self.world.carried
+                else "已夹持衣物"
+                if self.shirt.attached
+                else f"已夹持{ITEMS[self.held].name}"
+                if self.held
+                else "已完成"
+            )
+        except ValueError as e:
+            self._fail(str(e))
+
+    def precision(self, mode, seed=None):
+        self._workspace(False, mode, seed)
+
+    def workspace(self, cloth):
+        self._workspace(cloth, None)
+
+    def _workspace(self, cloth, precision, seed=None):
+        if self.fabric == cloth and self.dex.mode == precision:
+            return
+        if self.held or self.world.carried or self.shirt.attached:
+            raise ValueError("请先松开手里的物体再切换台面")
+        if not (self.fabric or self.dex.mode):
+            self.saved_objects = self.d.qpos[9:30].copy()
+            for i in range(3):
+                self.d.qpos[9 + 7 * i : 12 + 7 * i] = [2 + i * 0.2, 1.0, -0.75]
+        if not (cloth or precision):
+            self.d.qpos[9:30] = self.saved_objects
+        self.d.qvel[9:27] = 0.0
+        self.fabric = cloth
+        self.dex.prepare(precision, seed)
+        self.world.precision = precision
+        mj.mj_forward(self.m, self.d)
+
+    def _cloth_task(self, step):
+        self.workspace(True)
+        op = step["op"]
+        if op == "unfold":
+            self.status = "铺平衣物"
+            yield {"op": "open"}
+            self.shirt = Garment()
+            yield {"op": "wait", "seconds": 0.25}
+            return
+        if op == "drop":
+            self.status = "松开衣物"
+            yield {"op": "open"}
+            yield {"op": "wait", "seconds": 0.4}
+            return
+        if op not in ("fold", "pick"):
+            raise ValueError("衣物可用夹爪移动、夹起、松开和折叠")
+        part = step.get("part") or "all"
+        folds = (
+            ["left", "right", "bottom"]
+            if part == "all" and op == "fold"
+            else ["left" if part == "all" else part]
+        )
+        for fold in folds:
+            section = {"left": "左袖", "right": "右袖", "bottom": "下摆"}[fold]
+            self.status = "对准" + section
+            yield {"op": "open"}
+            if self.p[2] < 110:
+                yield move(*self.p[:2], 110)
+            path = self.shirt.fold_path(fold)
+            yield move(*path[0][:2], 110)
+            yield move(*path[0])
+            self.status = "夹取" + section
+            yield {"op": "grip", "gap": 3}
+            if not self.shirt.attached:
+                raise ValueError("未捏住布面，请调整抓取位置")
+            if op == "pick":
+                yield move(*path[0][:2], 130)
+                return
+            self.status = "折叠" + section
+            for point in path[1:]:
+                yield {**move(*point), "duration": 0.29}
+            self.status = "松开" + section
+            yield {"op": "open"}
+            yield move(*path[-1][:2], 110)
+
+    def _sequence(self, plan):
+        for self.step_index, step in enumerate(plan):
+            op = self._task = step["op"]
+            key = step.get("object")
+            self.world.push_targets = []
+            if op in ("move", "hand", "joints"):
+                self.world.begin_sweep(self, step.get("arm") or "right")
+            if op in ("spin", "twist", "scramble"):
+                yield from self.dex.act(self, step)
+                continue
+            if self.dex.mode and op != "wait":
+                self.workspace(False)
+            if op in ("interact", "navigate", "drive"):
+                yield from self.room_task(step)
+            elif key and self.world.objects[key].damage:
+                raise ValueError("该物体已损坏，先修复后再操作")
+            elif key == "shirt":
+                yield from self.park()
+                yield from self._cloth_task(step)
+            elif key and key not in ITEMS:
+                yield from self.room_task(step)
+            elif op in ("pick", "transfer", "return", "weigh", "optical", "throw", "drop", "place"):
+                if self.world.carried:
+                    raise ValueError("请先松开夹持物")
+                if op != "drop" and np.linalg.norm(self.body_axes[:5] - [0, 0, 0, 300, 0]) > 0.1:
+                    yield from self.park()
+                self.workspace(False)
+                if self.held and self.held != key:
+                    raise ValueError(f"当前夹持{ITEMS[self.held].name}，需要先松手")
+                if op == "pick":
+                    yield from self._pick(key)
+                elif op in INSTRUMENTS:
+                    yield from self._place(key, INSTRUMENTS[op])
+                    yield from self._measure(key, op)
+                elif op == "throw" or step.get("target") == "bin":
+                    if not self.held:
+                        yield from self._pick(key)
+                    self.last_throw = None
+                    yield from self.free_throw(step)
+                    self.last_throw = {
+                        "object": key,
+                        "in_bin": self.in_bin(key),
+                        "position_mm": self.position(key).round(1).tolist(),
+                    }
+                elif op == "drop":
+                    if not self.held:
+                        yield from self._pick(key)
+                    self.status = "自由落下"
+                    yield {"op": "open"}
+                    yield {"op": "wait", "seconds": 0.85}
+                elif op == "place":
+                    yield from self._place(
+                        key, None, np.array([step["x"], step["y"], step.get("z") or 0.0])
+                    )
+                elif op == "return":
+                    yield from self._place(key, None)
+                else:
+                    yield from self._place(key, step["target"])
+            elif op == "home":
+                yield from self.park()
+                self.status = "返回初始位姿"
+                yield move(*HOME)
+            else:
+                self.status = {
+                    "hand": "手指独立控制",
+                    "open": "张开夹爪",
+                    "close": "闭合夹爪",
+                    "move": "移动夹爪",
+                    "grip": "调节开度",
+                    "joints": "关节运动",
+                    "body": "调整机身",
+                    "wait": "等待",
+                }[op]
+                yield step
+                if op in ("open", "grip") and not self.fabric:
+                    yield {"op": "wait", "seconds": 0.48}
+
+    def _pick(self, key):
+        item = ITEMS[key]
+        if not self.held:
+            if self.bodies[key].xmat[8] < 0.995:
+                raise ValueError(f"{item.name}倾倒，无法垂直夹取")
+            self.status = f"对准{item.name}"
+            if self.jaw != OPEN:
+                yield {"op": "open"}
+            if self.p[2] < CLEAR:
+                yield move(*self.p[:2], CLEAR)
+            xy = self.position(key)[:2]
+            yield move(*xy, CLEAR)
+            yield move(*xy, item.grasp)
+        if self.jaw != CLOSED:
+            self.status = f"夹取{item.name}"
+            yield {"op": "close"}
+            if self.held != key:
+                raise ValueError(f"未夹稳{item.name}")
+        if self.p[2] != CLEAR:
+            self.status = f"抬升{item.name}"
+            yield move(*self.p[:2], CLEAR)
+        if self.held != key or self.position(key)[2] < item.height / 2 + 70:
+            raise ValueError("未能稳定抬升物品")
+
+    def _at_rest(self, key, xy):
+        body = self.bodies[key]
+        p = self.position(key)
+        return (
+            abs(p[2] - ITEMS[key].height / 2) < 1
+            and np.linalg.norm(p[:2] - xy) < 8
+            and body.xmat[8] > 0.995
+            and np.linalg.norm(body.cvel[3:]) < 0.006
+        )
+
+    def _place(self, key, target, custom=None):
+        if target in STATIONS and self.world.objects[target].damage:
+            raise ValueError("放置区已损坏，请先修复")
+        if target is not None and target not in STATIONS:
+            raise ValueError("请指定 A、B、C 区")
+        destination = (self.homes[key] if target is None else STATIONS[target])[:2]
+        station = STATION_NAMES.get(target, "原位")
+        item = ITEMS[key]
+        if custom is not None:
+            destination = custom[:2]
+            station = "指定位置"
+        if target in STATIONS and self.occupant(target) not in (None, key):
+            raise ValueError(f"{station}已有物品")
+        for other, obstacle in ITEMS.items():
+            if (
+                custom is None
+                and not self.world.objects[other].damage
+                and other != key
+                and np.max(abs(self.position(other)[:2] - destination)) < 56
+            ):
+                raise ValueError(f"{station}已有{obstacle.name}")
+        if custom is None and not self.held and self._at_rest(key, destination):
+            if self.p[2] < CLEAR:
+                self.status = "撤离夹爪"
+                if self.jaw != OPEN:
+                    yield {"op": "open"}
+                yield move(*self.p[:2], CLEAR)
+            return
+        yield from self._pick(key)
+        # Compensate for measured slip, including the height offset of the bottle.
+        self.status = f"搬运至{station}"
+        xy = destination + self.tcp[:2] - self.position(key)[:2]
+        if np.linalg.norm(self.p[:2] - xy) > 0.5:
+            yield move(*xy, CLEAR)
+        else:
+            xy = self.p[:2].copy()
+        self.status = f"放置{item.name}"
+        z = self.tcp[2] - self.position(key)[2] + item.height / 2 + 1
+        if custom is not None:
+            z += custom[2]
+        yield move(*xy, z)
+        yield {"op": "open"}
+        self.status = "撤离夹爪"
+        yield move(*xy, max(z, CLEAR))
+        if custom is None and not self._at_rest(key, destination):
+            raise ValueError(f"{item.name}未稳定放入{station}")
+
+    def _normal_force(self, key):
+        # Project the signed contact force onto the bench normal. The wrench acts
+        # on geom 2, and multi-contact cylinders can have opposing local normals.
+        table = self.m.geom("table").id
+        wrench = np.empty(6)
+        load = 0.0
+        for i, contact in enumerate(self.d.contact):
+            a, b = contact.geom
+            if table in (a, b) and self._geom_item.get(b if a == table else a) == key:
+                mj.mj_contactForce(self.m, self.d, i, wrench)
+                vertical = wrench[:3] @ contact.frame[2::3]
+                load += vertical if a == table else -vertical
+        return load
+
+    def _beam_path(self, key):
+        # Opposed rays locate the front and rear interfaces of the sample.
+        center = (STATIONS["station_c"] + [0, 0, 26]) * 0.001
+        hit = np.empty(1, dtype=np.int32)
+        distance = 0.100
+        for direction in (1.0, -1.0):
+            ray = np.array([direction, 0.0, 0.0])
+            gap = mj.mj_ray(self.m, self.d, center - 0.05 * ray, ray, None, True, -1, hit)
+            if gap < 0 or self._geom_item.get(hit[0]) != key:
+                raise ValueError("光路未对准待测物，请重新放置")
+            distance -= gap
+        if distance <= 0:
+            raise ValueError("样品未穿过检测光路")
+        return distance * 1000
+
+    def _measure(self, key, op):
+        station = INSTRUMENTS[op]
+        self.measuring = op
+        self.status = "天平采样中" if op == "weigh" else "测量透光率"
+        count = round(0.5 / self.m.opt.timestep)
+        readings = np.empty(count)
+        sample = self._normal_force if op == "weigh" else self._beam_path
+        for i in range(count):
+            yield None
+            if not self._at_rest(key, STATIONS[station][:2]) or self.held:
+                raise ValueError("样品未稳定放置，测量已停止")
+            readings[i] = sample(key)
+        self.measuring = None
+        result = {
+            "object": key,
+            "op": op,
+            "station": station,
+            "samples": count,
+            "duration_s": count * self.m.opt.timestep,
+        }
+        if op == "weigh":
+            force = float(readings.mean())
+            if force <= 0:
+                raise ValueError("天平未检测到接触力")
+            mass = force * 1000 / float(np.linalg.norm(self.m.opt.gravity))
+            result.update(value=round(mass, 2), unit="g", force_n=round(force, 6))
+        else:
+            source = 1.0
+            received = (
+                0.0
+                if key == "cube"
+                else source * float(np.exp(-ATTENUATION[key] * readings).mean())
+            )
+            result.update(
+                value=round(100 * received / source, 2),
+                unit="%",
+                wavelength_nm=525,
+                path_mm=round(float(readings.mean()), 3),
+                source_mw=source,
+                received_mw=round(received, 6),
+            )
+        self.results.append(result)
+
+    def _contacts(self):
+        contacts = {}
+        for contact in self.d.contact:
+            a, b = contact.geom
+            if b in self.pads:
+                a, b = b, a
+            if a in self.pads and b in self._geom_item:
+                contacts[a] = self._geom_item[b]
+        self.contact_count = len(contacts)
+        held = None
+        if len(contacts) == 2 and len(set(contacts.values())) == 1:
+            held = next(iter(contacts.values()))
+        if (
+            self.held
+            and held != self.held
+            and not self.releasing
+            and self._task not in ("drop", "open", "interact", "grip")
+        ):
+            # A paused servo can briefly unload one pad on restart. Report raw
+            # pad count immediately, but require 10 ms of loss to abort a carry.
+            self._lost += 1
+            if self._lost < 5:
+                return
+            self._fail(f"持物中断，{ITEMS[self.held].name}失去双侧接触")
+        self._lost = 0
+        self.held = held
+
+    def advance(self, ticks):
+        for _ in range(ticks):
+            if not self.busy:
+                break
+            try:
+                self.drive()
+            except ValueError as exc:
+                self._fail(str(exc))
+                break
+            if self.fabric:
+                self.cloth_ticks += 1
+                if self.cloth_ticks == 8:
+                    self.shirt.step(8 * self.m.opt.timestep, self.tcp, self.gap < 16)
+                    self.cloth_ticks = 0
+            self.world.advance(self)
+            self._contacts()
+            if self.busy and not self.active:
+                self._next()

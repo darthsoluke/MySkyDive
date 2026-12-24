@@ -1,0 +1,244 @@
+[
+  {
+    "cmd": {
+      "op": "move",
+      "x": -164.0,
+      "y": -94.0,
+      "z": 140.0
+    },
+    "ms": 475,
+    "after": {
+      "tcp_mm": [
+        -164.0,
+        -94.0,
+        140.0
+      ],
+      "block_mm": [
+        -164.0,
+        -94.0,
+        23.0
+      ],
+      "target_xy_mm": [
+        168,
+        -108
+      ],
+      "jaw_open": true,
+      "gap_mm": 88.0,
+      "both_pads": false,
+      "lifted": false,
+      "stable_ms": 0,
+      "success": false
+    }
+  },
+  {
+    "cmd": {
+      "op": "move",
+      "x": -164.0,
+      "y": -94.0,
+      "z": 23.0
+    },
+    "ms": 499,
+    "after": {
+      "tcp_mm": [
+        -164.0,
+        -94.0,
+        23.0
+      ],
+      "block_mm": [
+        -164.0,
+        -94.0,
+        23.0
+      ],
+      "target_xy_mm": [
+        168,
+        -108
+      ],
+      "jaw_open": true,
+      "gap_mm": 88.0,
+      "both_pads": false,
+      "lifted": false,
+      "stable_ms": 0,
+      "success": false
+    }
+  },
+  {
+    "cmd": {
+      "op": "close"
+    },
+    "ms": 459,
+    "after": {
+      "tcp_mm": [
+        -164.0,
+        -94.0,
+        23.0
+      ],
+      "block_mm": [
+        -164.0,
+        -94.0,
+        23.0
+      ],
+      "target_xy_mm": [
+        168,
+        -108
+      ],
+      "jaw_open": false,
+      "gap_mm": 45.7,
+      "both_pads": true,
+      "lifted": false,
+      "stable_ms": 0,
+      "success": false
+    }
+  },
+  {
+    "cmd": {
+      "op": "move",
+      "x": -164.0,
+      "y": -94.0,
+      "z": 140.0
+    },
+    "ms": 638,
+    "after": {
+      "tcp_mm": [
+        -164.0,
+        -93.9,
+        139.8
+      ],
+      "block_mm": [
+        -164.0,
+        -94.0,
+        139.8
+      ],
+      "target_xy_mm": [
+        168,
+        -108
+      ],
+      "jaw_open": false,
+      "gap_mm": 45.7,
+      "both_pads": true,
+      "lifted": true,
+      "stable_ms": 0,
+      "success": false
+    }
+  },
+  {
+    "cmd": {
+      "op": "move",
+      "x": 168.0,
+      "y": -108.0,
+      "z": 140.0
+    },
+    "ms": 742,
+    "after": {
+      "tcp_mm": [
+        168.0,
+        -107.9,
+        139.8
+      ],
+      "block_mm": [
+        168.0,
+        -108.5,
+        139.8
+      ],
+      "target_xy_mm": [
+        168,
+        -108
+      ],
+      "jaw_open": false,
+      "gap_mm": 45.7,
+      "both_pads": true,
+      "lifted": true,
+      "stable_ms": 0,
+      "success": false
+    }
+  },
+  {
+    "cmd": {
+      "op": "move",
+      "x": 168.0,
+      "y": -108.0,
+      "z": 24.0
+    },
+    "ms": 487,
+    "after": {
+      "tcp_mm": [
+        168.0,
+        -107.9,
+        23.8
+      ],
+      "block_mm": [
+        168.0,
+        -108.5,
+        23.8
+      ],
+      "target_xy_mm": [
+        168,
+        -108
+      ],
+      "jaw_open": false,
+      "gap_mm": 45.7,
+      "both_pads": true,
+      "lifted": true,
+      "stable_ms": 0,
+      "success": false
+    }
+  },
+  {
+    "cmd": {
+      "op": "open"
+    },
+    "ms": 965,
+    "after": {
+      "tcp_mm": [
+        168.0,
+        -108.0,
+        24.0
+      ],
+      "block_mm": [
+        168.0,
+        -108.5,
+        23.0
+      ],
+      "target_xy_mm": [
+        168,
+        -108
+      ],
+      "jaw_open": true,
+      "gap_mm": 88.0,
+      "both_pads": false,
+      "lifted": true,
+      "stable_ms": 500,
+      "success": false
+    }
+  },
+  {
+    "cmd": {
+      "op": "move",
+      "x": 168.0,
+      "y": -108.0,
+      "z": 140.0
+    },
+    "ms": 536,
+    "after": {
+      "tcp_mm": [
+        168.0,
+        -108.0,
+        140.0
+      ],
+      "block_mm": [
+        168.0,
+        -108.5,
+        23.0
+      ],
+      "target_xy_mm": [
+        168,
+        -108
+      ],
+      "jaw_open": true,
+      "gap_mm": 88.0,
+      "both_pads": false,
+      "lifted": true,
+      "stable_ms": 500,
+      "success": true
+    }
+  }
+]

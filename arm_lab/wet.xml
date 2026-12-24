@@ -1,0 +1,83 @@
+<mujoco model="MSD G1 wet bench">
+  <include file="g1.xml" />
+  <option>
+    <flag multiccd="enable" />
+  </option>
+  <default>
+    <default class="vessel">
+      <geom type="cylinder" contype="1" conaffinity="3" condim="6" friction="1.3 .006 .0015" solref=".004 1" solimp=".98 .999 .001" />
+    </default>
+  </default>
+  <worldbody>
+    <body name="jar" pos="0 .008 .030" childclass="vessel">
+      <freejoint />
+      <geom name="sample" pos="0 0 -.005" size=".025 .025" mass=".102" />
+      <geom name="lid" pos="0 0 .025" size=".026 .005" mass=".012" />
+    </body>
+    <body name="bottle" pos=".170 .008 .039" childclass="vessel">
+      <freejoint />
+      <geom name="amber" pos="0 0 -.0115" size=".023 .0275" mass=".098" />
+      <geom name="neck" pos="0 0 .0215" size=".013 .0055" mass=".009" />
+      <geom name="cap" pos="0 0 .033" size=".015 .006" mass=".007" />
+    </body>
+    <geom name="floor" type="plane" pos="0 0 -.79" size="5 5 .05" contype="1" conaffinity="3" />
+    <body name="bin" pos="0 -.610 -.740">
+      <geom type="box" size=".225 .170 .025" pos="0 0 -.025" contype="1" conaffinity="3" />
+      <geom type="box" size=".0075 .170 .2325" pos="-.2175 0 .2325" contype="1" conaffinity="3" />
+      <geom type="box" size=".0075 .170 .2325" pos=".2175 0 .2325" contype="1" conaffinity="3" />
+      <geom type="box" size=".210 .0075 .2325" pos="0 .1625 .2325" contype="1" conaffinity="3" />
+      <geom type="box" size=".210 .0075 .2325" pos="0 -.1625 .2325" contype="1" conaffinity="3" />
+    </body>
+    <body name="aux_mount" mocap="true">
+      <body name="aux_r1" pos=".4059 .234 .4635" quat=".70710678 0 0 -.70710678" gravcomp="1">
+        <joint name="aux_q1" axis="-0 -1 -0" />
+        <geom fromto="0 -0 0 0 0.04 0" mass="0.37" />
+        <body name="aux_r2" pos="0 -0 0" gravcomp="1">
+          <joint name="aux_q2" axis="1 0 -0" />
+          <geom fromto="0 -0 0 0 0.305 0" mass="1.15" />
+          <body name="aux_r3" pos="0 0.305 0" gravcomp="1">
+            <joint name="aux_q3" axis="-0 -1 -0" />
+            <geom fromto="0 -0 0 0 0.04 0" mass="0.27" />
+            <body name="aux_r4" pos="0 -0 0" gravcomp="1">
+              <joint name="aux_q4" axis="-0 0 -1" />
+              <geom fromto="0 -0 0 0 0.1975 0" mass="0.71" />
+              <body name="aux_r5" pos="0 0.1975 0" gravcomp="1">
+                <joint name="aux_q5" axis="-0 -1 -0" />
+                <geom fromto="0 -0 0 0 0.04 0" mass="0.21" />
+                <body name="aux_r6" pos="0 -0 0" gravcomp="1">
+                  <joint name="aux_q6" axis="-0 0 1" />
+                  <geom fromto="0 -0 0 0 0.1805 0" mass="0.43" />
+                  <body name="aux_r7" pos="0 0.1805 0" gravcomp="1">
+                    <joint name="aux_q7" axis="-0 -1 -0" />
+                    <geom fromto="0 -0 0 0 0.119 0" mass="0.47" />
+                    <site name="aux_tcp" pos="0 .209 0" size=".001" />
+                    <body name="aux_left" pos="-0.005 0.209 0" gravcomp="1" childclass="jaw">
+                      <joint name="aux_left_slide" axis="-1 0 0" />
+                      <geom name="aux_left_pad" />
+                    </body>
+                    <body name="aux_right" pos="0.005 0.209 0" gravcomp="1" childclass="jaw">
+                      <joint name="aux_right_slide" axis="1 0 0" />
+                      <geom name="aux_right_pad" />
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <position joint="aux_q1" kp="1900" dampratio="1" />
+    <position joint="aux_q2" kp="2100" dampratio="1" />
+    <position joint="aux_q3" kp="1350" dampratio="1" />
+    <position joint="aux_q4" kp="1250" dampratio="1" />
+    <position joint="aux_q5" kp="780" dampratio="1" />
+    <position joint="aux_q6" kp="780" dampratio="1" />
+    <position joint="aux_q7" kp="360" dampratio="1" />
+    <position joint="aux_left_slide" kp="2500" kv="21" forcerange="-16 16" />
+    <position joint="aux_right_slide" kp="2500" kv="21" forcerange="-16 16" />
+  </actuator>
+  <include file="sharpa_pair.xml"/>
+</mujoco>

@@ -1,0 +1,25 @@
+[package]
+name = "skydive-providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+skydive-protocol.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+parking_lot.workspace = true
+chrono.workspace = true
+base64.workspace = true
+dirs.workspace = true
+reqwest.workspace = true
+tokio-tungstenite.workspace = true
+axum.workspace = true
+url.workspace = true

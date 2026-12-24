@@ -1,0 +1,117 @@
+"""One sensor snapshot per decision. History commits only after execution."""
+
+import base64
+import time
+from io import BytesIO
+
+from PIL import Image
+
+
+class Session:
+    def __init__(self, prompt, provider, view, closed):
+        self.prompt = prompt
+        self.provider = provider
+        self.selected = view.selected
+        self.closed = closed
+        self.steps = []
+        self.start_dex = self.observation(view.cell)["dex"]
+        self.start = time.monotonic()
+
+    @staticmethod
+    def observation(cell):
+        state = cell.state()
+        dex = state["dex"]
+        if dex["mode"] == "puzzle":
+            from cube_observer import forecast
+
+            # The assistant can see the current state, never the setup sequence.
+            dex.pop("history")
+            dex.pop("events")
+            dex.update(forecast(cell.dex.cube))
+        return state
+
+    def request(self, view, history):
+        buf = BytesIO()
+        Image.fromarray(view.rgba).convert("RGB").resize((1008, 630)).save(buf, "JPEG", quality=86)
+        catalog = view.catalog()
+        state = self.observation(view.cell)
+        relevant = {
+            self.selected,
+            state["held"],
+            "station_a",
+            "station_b",
+            "station_c",
+            "pen",
+            "puzzle",
+            "shirt",
+        }
+        for step in self.steps[-3:]:
+            relevant.update((step["action"].get("object"), step["action"].get("target")))
+        objects = []
+        for key, o in catalog.items():
+            if (
+                state["dex"]["mode"]
+                and key not in relevant
+                and o["name"] not in self.prompt
+                and not key.startswith("g1")
+            ):
+                objects.append({"id": key, "name": o["name"]})
+                continue
+            if (
+                key in relevant
+                or o["name"] in self.prompt
+                or key in view.cell.bodies
+                or o["state"] != "就绪"
+            ):
+                objects.append(o)
+            else:
+                objects.append({k: o[k] for k in ("id", "name", "role")})
+        payload = {
+            "provider": self.provider,
+            "prompt": self.prompt,
+            "selected": self.selected,
+            "objects": objects,
+            "state": state,
+            "previous": history[-6:],
+            "width": 1008,
+            "height": 630,
+            "jpeg": base64.b64encode(buf.getvalue()).decode("ascii"),
+        }
+        if self.closed:
+            if state["dex"]["mode"] == "puzzle":
+                payload["effort"] = "none"
+            payload["feedback"] = {
+                "step": len(self.steps) + 1,
+                "start_dex": self.start_dex,
+                "steps": self.steps,
+                "last_action": self.steps[-1]["action"] if self.steps else None,
+            }
+        return payload
+
+    def record(self, cell, run):
+        state = run["state"]
+        current = state["dex"]
+        outcome = {
+            "ok": not run["error"] and state["status"] != "已停止",
+            "status": state["status"],
+            "held": state["held"],
+            "tcp": state["tcp_mm"],
+            "base": state["base_center_mm"],
+            "results": state["results"][run["start_reading"] :],
+        }
+        if state.get("finger_push_mm"):
+            outcome["pushed"] = state["finger_push_mm"]
+        if current["mode"] == "pen":
+            outcome.update(roll_deg=current["accumulated_deg"], lost=current["lost"])
+        elif current["mode"] == "puzzle":
+            outcome.update(solved=current["is_solved"], facelets=current["facelets"])
+        for action in run["plan"]:
+            self.steps.append({"action": action, "outcome": outcome})
+        return outcome
+
+    def history(self):
+        return {
+            "prompt": self.prompt,
+            "plan": [s["action"] for s in self.steps],
+            "outcome": self.steps[-1]["outcome"] if self.steps else {},
+        }
