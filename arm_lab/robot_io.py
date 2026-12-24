@@ -149,7 +149,15 @@ class RobotIO:
     """One local driver process and one outstanding exchange, without command retries."""
 
     def __init__(
-        self, argv, *, limits=None, allow_write=False, max_age_ms=80, timeout_ms=100, deadman_ms=100
+        self,
+        argv,
+        *,
+        limits=None,
+        allow_write=False,
+        max_age_ms=80,
+        timeout_ms=100,
+        deadman_ms=100,
+        startup_ms=None,
     ):
         if isinstance(argv, (str, bytes)) or not argv:
             raise ValueError("Pass a local executable and arguments as a sequence")
@@ -167,6 +175,7 @@ class RobotIO:
         self._write = allow_write
         self._age = _ns(max_age_ms)
         self._timeout = _ns(timeout_ms)
+        self._startup = _ns(startup_ms) if startup_ms is not None else self._timeout
         self._deadman = _ns(deadman_ms)
         self._lease = self._id = 0
         self._latest = self._target = None
@@ -261,7 +270,7 @@ class RobotIO:
 
     def _exchange(self, op, **fields):
         now = monotonic_ns()
-        deadline = now + self._timeout
+        deadline = now + (self._startup if op == "read" and not self._latest else self._timeout)
         if op not in ("estop", "read"):
             deadline = min(deadline, self._latest.stamp_ns + self._age)
         if self._lease and op != "estop":

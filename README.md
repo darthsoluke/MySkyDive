@@ -12,7 +12,7 @@ MSD 把模型规划、视觉采集和关节控制分开。规划器按任务进�
 
 ## 在 macOS 和 Linux 运行
 
-从 [GitHub Actions](https://github.com/darthsoluke/MySkyDive/actions/workflows/portable.yml) 的成功构建中下载对应架构的产物。解压外层文件，再展开内层归档以保留权限。Linux x86_64 在 Ubuntu 24.04 构建，需要桌面图形会话和 OpenGL 3.3。macOS 15 分 Apple Silicon 和 Intel，使用 OpenGL 4.1，应用以 ad hoc 方式签名，未公证。
+从 [GitHub Actions](https://github.com/darthsoluke/MySkyDive/actions/workflows/portable.yml) 的成功构建中下载对应架构的产物。解压外层文件，再展开内层归档以保留权限。Linux x86_64 在 Ubuntu 24.04 构建，需要桌面图形会话和 OpenGL 3.3。macOS 分 Apple Silicon（macOS 26 构建）和 Intel（macOS 15 构建），使用 OpenGL 4.1，应用以 ad hoc 方式签名，未公证。
 
 从源码运行需要 Rust stable、Python 3.12 和平台编译工具。Ubuntu 先安装 [构建任务](.github/workflows/portable.yml) 中的音频和图形依赖，macOS 使用 Xcode Command Line Tools。
 

@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, macos-15-intel]
+        os: [ubuntu-24.04, macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
     env:
@@ -59,6 +59,20 @@ jobs:
           python arm_lab/vision_test.py
           python arm_lab/test_plant.py
           python arm_lab/test_dexterity.py
+      - name: Exercise native graphics context
+        if: runner.os == 'macOS'
+        working-directory: arm_lab
+        run: |
+          python - <<'PY'
+          from PyQt6.QtWidgets import QApplication
+          from viewport import Viewport
+          from wet_cell import WetCell
+          app = QApplication([])
+          view = Viewport(WetCell())
+          print(view.renderer.gl.info["GL_RENDERER"])
+          assert view.renderer.pick(960, 600) is not None
+          view.close_renderer()
+          PY
       - name: Native Rust tests and executables
         run: |
           cargo test --workspace --release --locked

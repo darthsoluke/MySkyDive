@@ -37,7 +37,7 @@ class Dexterity(unittest.TestCase):
             driver,
             limits=JointLimits(-span, span, span),
             allow_write=True,
-            timeout_ms=12000,
+            startup_ms=15000,
             max_age_ms=2000,
             deadman_ms=2000,
         ) as robot:

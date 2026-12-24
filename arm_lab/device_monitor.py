@@ -29,7 +29,7 @@ class Inputs:
         try:
             with ExitStack() as stack:
                 robot = (
-                    stack.enter_context(RobotIO(self.driver, timeout_ms=5000))
+                    stack.enter_context(RobotIO(self.driver, startup_ms=10000))
                     if self.driver
                     else None
                 )

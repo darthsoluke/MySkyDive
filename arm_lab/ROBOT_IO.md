@@ -35,7 +35,7 @@ from pathlib import Path
 from robot_io import RobotIO
 
 driver = [sys.executable, str(Path("robot_test.py").resolve()), "--mock"]
-with RobotIO(driver, timeout_ms=1000) as robot:
+with RobotIO(driver, startup_ms=5000) as robot:
     sample = robot.read()
     print(sample.seq, sample.stamp_ns)
     print(sample.q[1, :7], sample.q[1, 7:])
@@ -83,7 +83,7 @@ from robot_io import RobotIO
 from vision import Vision
 
 driver = [sys.executable, str(Path("robot_test.py").resolve()), "--mock"]
-with RobotIO(driver, timeout_ms=1000) as robot, Vision(None) as camera:
+with RobotIO(driver, startup_ms=5000) as robot, Vision(None) as camera:
     state = robot.read()
     camera.latest.publish(np.zeros((48, 64, 3), np.uint8), time.monotonic_ns())
     sample = camera.pair(state, max_skew_ms=30, after=0)
@@ -117,6 +117,6 @@ with RobotIO(driver, timeout_ms=1000) as robot, Vision(None) as camera:
 
 1. 默认 `allow_write=False`，只允许 `read`。写入会话要求显式传入 `allow_write=True` 和针对该设备的 `JointLimits`。驱动应默认断使能，并独立核查操作员许可和设备联锁。仿真关节范围、测试限位和模型建议均不可当作实体限位。
 2. 显式使能需先读到新鲜、无急停且未使能的状态，再调用 `enable()`。等到新的 `read()` 确认设备已使能，才能提交目标。只有操作员持续授权时才显式调用 `heartbeat()`。发送目标和读取状态都不会延长租期。
-3. 默认最大样本年龄 80 ms，单次交换超时 100 ms，操作员租期 100 ms。首次读取也计入子进程启动时间。每次写入取各项期限的最早值。`send()` 同时检查反馈、目标位置、实测速度，以及目标相对最新状态和上一确认目标的角度差除以时间差。目标时间必须晚于两者。驱动仍须独立检查位置、速度、制动、碰撞和命令新鲜度。
+3. 默认最大样本年龄 80 ms，单次交换超时 100 ms，操作员租期 100 ms。首次读取包含子进程冷启动，可单独指定 startup_ms。随后所有读写仍受 timeout_ms 约束，反馈新鲜度和操作员租期保持不变。每次写入取各项期限的最早值。`send()` 同时检查反馈、目标位置、实测速度，以及目标相对最新状态和上一确认目标的角度差除以时间差。目标时间必须晚于两者。驱动仍须独立检查位置、速度、制动、碰撞和命令新鲜度。
 4. `estop()` 是写入会话的软件停止请求。正常关闭已使能会话时也会请求停止。若已有阻塞请求、租期失效、反馈过期或通信故障，主机会锁定会话并终止本地驱动，不能保证停止请求送达或设备已经停下。驱动及其下游控制器必须独立处理授权到期、进程消失、管道关闭和通信失联，执行设备定义的安全停止。不得仅靠 Python 线程或子进程存活实现安全停机。
 5. `fault` 保存停止原因。已关闭或失效的对象不可重新使能。需要独立于本协议的硬件急停、安全防护和现场确认。机器人系统风险控制的背景资料见 [OSHA 工业机器人安全指南](https://www.osha.gov/otm/section-4-safety-hazards/chapter-4)。

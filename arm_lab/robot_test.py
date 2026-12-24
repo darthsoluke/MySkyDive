@@ -84,7 +84,7 @@ class RobotIOTests(unittest.TestCase):
         settings = {
             "allow_write": True,
             "limits": JointLimits(-ones, ones, ones),
-            "timeout_ms": 1000,
+            "startup_ms": 5000,
             "max_age_ms": 500,
             "deadman_ms": 500,
         }
@@ -93,7 +93,7 @@ class RobotIOTests(unittest.TestCase):
     def test_read_only(self):
         from robot_io import JointTarget, RobotError, RobotIO
 
-        with RobotIO(_driver(), timeout_ms=1000) as robot:
+        with RobotIO(_driver(), startup_ms=5000) as robot:
             s = robot.read()
             self.assertEqual(s.q.shape, (2, 29))
             self.assertFalse(s.q.flags.writeable)
@@ -131,7 +131,7 @@ class RobotIOTests(unittest.TestCase):
         from robot_io import RobotError, RobotIO
 
         for mode in ("eof", "oversize", "stale", "future", "duplicate", "wrong_id"):
-            with self.subTest(mode=mode), RobotIO(_driver(mode), timeout_ms=1000) as robot:
+            with self.subTest(mode=mode), RobotIO(_driver(mode), startup_ms=5000) as robot:
                 if mode == "duplicate":
                     robot.read()
                 self.assertRaises(RobotError, robot.read)
@@ -214,7 +214,7 @@ def benchmark():
     for phase in ("state", "state_target"):
         samples = []
         session = (
-            RobotIO(_driver(), timeout_ms=1000) if phase == "state" else RobotIOTests().writable()
+            RobotIO(_driver(), startup_ms=5000) if phase == "state" else RobotIOTests().writable()
         )
         with session as robot:
             robot.read()
