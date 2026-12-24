@@ -2,7 +2,23 @@
 
 [`robot_io.py`](robot_io.py) 在本机通过子进程标准输入输出交换关节数据。构造对象不会启动进程，进入上下文或调用 `open()` 才启动指定的可执行程序。默认只读。接口不会发现设备、打开网络端口、启动相机或把自然语言和仿真动作翻译成硬件指令。
 
-当前随附的 [`robot_test.py`](robot_test.py) 驱动只在内存中模拟收发。实际 G1 和 Sharpa 控制器需要单独实现匹配本机 SDK、关节零位、轴向、单位及安全联锁的受信驱动。本次仅做过 Windows 本地回环测试。
+当前随附的 [`robot_test.py`](robot_test.py) 驱动只在内存中模拟收发。实际 G1 和 Sharpa 控制器需要单独实现匹配本机 SDK、关节零位、轴向、单位及安全联锁的受信驱动。
+
+## 启动本地监看
+
+从仓库根目录进入已装好依赖的 Python 环境。下面的命令只启动 [MuJoCo 数字样机](twin_driver.py) 和只读监视器。
+
+```sh
+python arm_lab/g1_app.py --driver "$(python -c 'import sys; print(sys.executable)')" --driver-arg arm_lab/twin_driver.py
+```
+
+驱动每收到一次 `read` 就向前推演一个 2 ms 物理步。使用 `python arm_lab/test_dexterity.py -v` 查看两侧肩关节和食指的指令与实际响应测试。写入只针对测试启动的仿真子进程。
+
+监看支持以下参数。打包后可用可执行文件代替 `python arm_lab/g1_app.py`，macOS 位于包内 `Contents/MacOS/MSD-WetLab`。
+
+- `--driver` 接受可信本机驱动的绝对路径。每个参数用一个 `--driver-arg` 传入，带短横线的参数使用 `--driver-arg=--参数名`。
+- `--camera 0` 选取摄像头，或传本地录像路径。可单独使用，也可追加到驱动命令。两者同时启动时，界面只接收偏差在 ±35 ms 内的观测，对过期画面和遥测作提示。
+- 监看只读，在本地显示。无论是否配置了模型，相机画面和设备控制权都不会自动交给模型。
 
 ## 本机验证
 

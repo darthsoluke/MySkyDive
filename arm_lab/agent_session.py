@@ -78,8 +78,6 @@ class Session:
             "jpeg": base64.b64encode(buf.getvalue()).decode("ascii"),
         }
         if self.closed:
-            if state["dex"]["mode"] == "puzzle":
-                payload["effort"] = "none"
             payload["feedback"] = {
                 "step": len(self.steps) + 1,
                 "start_dex": self.start_dex,

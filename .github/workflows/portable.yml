@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-${{ github.ref }}
+  group: native-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -38,13 +38,14 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev pkg-config patchelf xvfb xauth libgl1-mesa-dri libglx-mesa0 libxcb-cursor0 libxcb-icccm4 libxcb-xinerama0 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 libxcb-shape0 libxkbcommon-x11-0
+          sudo apt-get install -y libasound2-dev pkg-config patchelf xvfb xauth libegl1 libegl-mesa0 libopengl0 libgl1 libfontconfig1 libdbus-1-3 libgl1-mesa-dri libglx-mesa0 libxcb-cursor0 libxcb-icccm4 libxcb-xinerama0 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 libxcb-shape0 libxkbcommon-x11-0
       - name: Install runtime
         run: |
           rustup default stable
           rustc -V
           python -m pip install --only-binary=:all: -r arm_lab/requirements-portable.txt
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: rust-cache
         with:
           path: |
             ~/.cargo/registry
@@ -62,6 +63,14 @@ jobs:
         run: |
           cargo test --workspace --release --locked
           cargo build --workspace --release --locked
+      - uses: actions/cache/save@v4
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
       - name: Build and exercise the application
         shell: bash
         run: |

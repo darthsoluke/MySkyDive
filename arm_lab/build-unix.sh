@@ -36,7 +36,7 @@ fi
 for cmd in myskydive myskydive-gui; do
   install -m755 "$rust/$cmd" "$exe/$cmd"
 done
-cp arm_lab/{WetLab.md,ROBOT_IO.md,LICENSE-GenieSimAssets.txt} "$docs/"
+cp arm_lab/{WetLab.md,HARNESS.md,ROBOT_IO.md,LICENSE-GenieSimAssets.txt} "$docs/"
 if [[ "$(uname -s)" = Darwin ]]; then
   codesign --force --deep --sign - "$app"
   codesign --verify --deep --strict "$app"

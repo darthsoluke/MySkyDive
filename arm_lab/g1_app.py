@@ -1007,6 +1007,12 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     app.setOrganizationName("MySkyDive")
     app.setApplicationName("MSD Wet Lab")
+    if any(arg.split("=", 1)[0] in ("--driver", "--camera") for arg in sys.argv[1:]):
+        from device_monitor import monitor_args
+
+        monitor = monitor_args(sys.argv[1:])
+        monitor.show()
+        sys.exit(app.exec())
     window = Lab()
     sys.excepthook = window.callback_error
     if "--self-test" in sys.argv:

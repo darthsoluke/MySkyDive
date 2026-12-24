@@ -1,14 +1,42 @@
-# MySkyDive · Windows 桌面助手
+# MySkyDive · 机器人控制与数字验证
+
+[![Native robot lab](https://github.com/darthsoluke/MySkyDive/actions/workflows/portable.yml/badge.svg)](https://github.com/darthsoluke/MySkyDive/actions/workflows/portable.yml)
+
+MSD 把模型规划、视觉采集和关节控制分开。规划器按任务进度做决策，机械臂和灵巧手在本地执行，MuJoCo 用于验证运动和接触。真机适配器通过单独的本机进程工作，默认只读。模型无法开启硬件写入。
+
+| 要做的事 | 入口 |
+| --- | --- |
+| 运行交互仿真 | [实验室操作](arm_lab/WetLab.md) · [G1 物理模型](arm_lab/wet_cell.py) · [Sharpa Wave](arm_lab/sharpa_control.py) |
+| 接设备、相机、深度与标定 | [驱动协议](arm_lab/ROBOT_IO.md) · [机器人 SDK](arm_lab/robot_io.py) · [视觉](arm_lab/vision.py) · [仿真驱动](arm_lab/twin_driver.py) |
+| 查看闭环设计与实测 | [模型评测](arm_lab/HARNESS.md) · [观测与反馈](arm_lab/agent_session.py) · [Rust 规划器](crates/skydive-runtime/src/lab.rs) |
+
+## 在 macOS 和 Linux 运行
+
+从 [GitHub Actions](https://github.com/darthsoluke/MySkyDive/actions/workflows/portable.yml) 的成功构建中下载对应架构的产物。解压外层文件，再展开内层归档以保留权限。Linux x86_64 在 Ubuntu 24.04 构建，需要桌面图形会话和 OpenGL 3.3。macOS 15 分 Apple Silicon 和 Intel，使用 OpenGL 4.1，应用以 ad hoc 方式签名，未公证。
+
+从源码运行需要 Rust stable、Python 3.12 和平台编译工具。Ubuntu 先安装 [构建任务](.github/workflows/portable.yml) 中的音频和图形依赖，macOS 使用 Xcode Command Line Tools。
+
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --only-binary=:all: -r arm_lab/requirements-portable.txt
+cargo build --release --workspace --locked
+python arm_lab/g1_app.py
+```
+
+执行 `bash arm_lab/build-unix.sh` 在 `dist/portable` 生成独立应用和归档。应用附带 Rust 命令行和配置界面。Windows x64 使用 `powershell -File arm_lab/build.ps1 -WetLab`，依赖 Python 3.13、Visual Studio C++、Windows 10.0.26100.0 SDK 和 DXR 1.1。三个系统共享关节、动作、视觉与规划接口。Windows 使用 [DXR](arm_lab/dxr/)，Linux 和 macOS 使用 [OpenGL](arm_lab/portable_render.py)。原桌面助手的屏幕采集、悬浮条和键鼠控制限于 Windows。
+
+## 试运行
+
+- 启动 MSD-WetLab，点击「演示」可离线完成样品称重和透光率测量。切换「任务台」可以试衣物、五指滚转或三阶魔方。相机由操作者控制。
+- 联网规划可选 DeepSeek、ChatGPT 账号、OpenAI API 或 Gemini。模型读取仿真画面和反馈。独立设备监视器只在本机显示 RGB 和双臂遥测。
+- 执行 `python arm_lab/robot_test.py --benchmark` 测本地协议往返，`python arm_lab/test_dexterity.py` 验证控制器经同一协议驱动数字样机。实际设备需提供厂商 SDK 适配器、标定、关节限位和独立联锁。
+
+资源授权分别见 [G1 模型及改编资产 CC BY-NC-SA 4.0](arm_lab/LICENSE-GenieSimAssets.txt) 和 [Sharpa Wave Apache 2.0](arm_lab/sharpa/NOTICE.txt)。G1 资产带有非商业限制，生产部署前需要单独处理资产授权。重新转换时将 G1_120s 放在 `target/genie/G1_120s`，用安装了 usd-core 的 Python 执行 `arm_lab/import_g1.py`。
+
+## Windows 桌面助手与基础 Arm Lab
 
 MySkyDive 使用 Rust 编写，支持 GUI、CLI、终端界面和本地 MCP 服务。Gemini Live 模式在一次任务中复用一条 WebSocket 连接。画面采集、网络收发、语音和键鼠执行分别调度。执行动作期间仍可发送画面、接收模型事件和停止请求。
-
-## 机械臂实验
-
-[MSD Wet Lab 操作说明](arm_lab/WetLab.md) · [物理环境](arm_lab/wet_cell.py) · [独立硬件光追](arm_lab/dxr/) · [模型规划入口](crates/skydive-runtime/src/lab.rs)
-
-解压湿实验室完整包，启动 `MSD-WetLab.exe`。选中样品后输入“夹起它，称重、测透光率，然后放回原位”。也可以说“扔掉手里的东西”或“帮我叠衣服”。右键可对场景对象执行具体操作、破坏和修复。点击「底盘」或 Shift + 左键点击地面控制 G1 移动。仿真使用 MuJoCo 和独立 DirectX 12 DXR 渲染器。G1 模型和改编资产遵循 [CC BY-NC-SA 4.0](arm_lab/LICENSE-GenieSimAssets.txt)。
-
-从根目录运行 `powershell -File arm_lab/build.ps1 -WetLab` 构建。开发环境为 Python 3.13、Rust stable、Visual Studio C++ 及 Windows 10.0.26100.0 SDK。构建脚本位于 `arm_lab/dxr/build.ps1`。程序自带已转换的智元网格。重新转换时将原始 G1_120s 目录完整放到 `target/genie/G1_120s`，用带 usd-core 的 Python 执行 `arm_lab/import_g1.py`。
 
 [MSD Arm Lab 操作说明](arm_lab/README.md) · [MuJoCo 场景](arm_lab/workcell.xml) · [MSD 控制入口](crates/skydive-runtime/src/arm.rs)
 
