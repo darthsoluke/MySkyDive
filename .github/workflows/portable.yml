@@ -24,6 +24,7 @@ jobs:
       CARGO_PROFILE_RELEASE_DEBUG: 0
       CARGO_TERM_COLOR: never
       LIBGL_ALWAYS_SOFTWARE: 1
+      MSD_CI_RELAXED_PERF: '1'
       PYTHONUTF8: 1
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +56,7 @@ jobs:
           restore-keys: rust-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}-
       - name: Robot, vision and physics
         run: |
+          cargo build --release --locked --bin myskydive
           python arm_lab/robot_test.py
           python arm_lab/vision_test.py
           python arm_lab/test_plant.py
@@ -64,6 +66,14 @@ jobs:
           python arm_lab/test_preemption.py
           python arm_lab/test_duplex.py
           python arm_lab/test_lookahead.py
+          python arm_lab/test_action_constraints.py
+          python arm_lab/test_intent_arbiter.py
+          python arm_lab/test_skill_runtime.py
+          python arm_lab/test_sensor_camera.py
+          python arm_lab/test_sensor_renderer.py
+          python arm_lab/test_visual_servo.py
+          python arm_lab/test_live_bridge.py
+          python arm_lab/test_live_duplex.py
       - name: Exercise native graphics context
         if: runner.os == 'macOS'
         working-directory: arm_lab

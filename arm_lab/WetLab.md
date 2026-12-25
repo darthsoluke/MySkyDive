@@ -68,3 +68,7 @@ Windows 独立 DXR 光追以 1920 × 1200 渲染，包含软阴影、间接光�
 指令栏的黑底点阵和霓虹光迹参考 [Astro Dither](https://recent.design/i/rlgsqpq-astro-dither)。实验室场景自行建模。参考 [University of Georgia](https://www.turnerconstruction.com/projects/uga-interdisciplinary-stem-research-building-phase-ii)、[O'Reilly Research Group](https://www.oreillyresearchgroup.com/the-lab)、[University of Rochester](https://dwyerarch.com/portfolio/item/barnett-laboratory-renovation/) 和 [UIUC Chemistry Annex](https://mott.ca/mott_portfolio/university-of-illinois-at-urbana-champaign/) 的空间与设备布置。
 
 机器人来自智元 AgiBot / agibot-world 的 [GenieSimAssets G1_120s](https://huggingface.co/datasets/agibot-world/GenieSimAssets/tree/main/robot/G1_120s)。将原始 USD 转为局部网格、调整坐标和材质并安装 [Sharpa Wave W01](https://github.com/sharpa-robotics/sharpa-urdf-usd-xml) 双手（Apache 2.0）。G1 模型和模型改编部分采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)，要求署名、非商业使用、相同方式共享，附 LICENSE-GenieSimAssets.txt。
+
+## M4 实时机器人控制
+
+开启「语音」会启动独立的实时进程和仿真传感器，并向选中的实时服务发送麦克风音频和头部 JPEG。关闭开关释放设备。实时模型和深度规划模型分开选择。Esc 立即停止，默认没有离线声学识别权重。参见 [实时协议](LIVE_PROTOCOL.md)。

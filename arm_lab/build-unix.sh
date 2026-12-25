@@ -8,7 +8,7 @@ out="${MSD_DIST:-$root/dist/portable}"
 mkdir -p "$out" "$root/target"
 cargo build --release --locked --workspace
 data=()
-for item in g1.xml wet.xml sharpa_pair.xml g1_links.json geometry.npz lab_style.qss; do
+for item in g1.xml wet.xml sharpa_pair.xml g1_links.json sensor_rig.json simulation_limits.json geometry.npz lab_style.qss; do
   data+=(--add-data "$root/arm_lab/$item:.")
 done
 data+=(--add-data "$root/arm_lab/sharpa:sharpa")
@@ -20,7 +20,7 @@ case "$(uname -s)" in
 esac
 python -m PyInstaller --noconfirm --onedir --name MSD-WetLab --specpath "$root/target" \
   --distpath "$out" --workpath "$root/target/py-unix" \
-  --hidden-import robot_runtime --collect-all moderngl --collect-all glcontext --hidden-import _moderngl \
+  --hidden-import robot_runtime --hidden-import sensor_runtime --collect-all moderngl --collect-all glcontext --hidden-import _moderngl \
   --collect-binaries mujoco --collect-binaries glfw --collect-all cv2 \
   --exclude-module matplotlib --exclude-module PySide6 --exclude-module tkinter \
   "${platform[@]}" "${data[@]}" arm_lab/g1_app.py
@@ -28,6 +28,7 @@ if [[ "$(uname -s)" = Darwin ]]; then
   app="$out/MSD-WetLab.app"
   exe="$app/Contents/MacOS"
   /usr/libexec/PlistBuddy -c 'Add :NSCameraUsageDescription string MySkyDive reads a camera only when explicitly selected in the local monitor.' "$app/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c 'Add :NSMicrophoneUsageDescription string MySkyDive uses the microphone when robot voice is enabled.' "$app/Contents/Info.plist"
   docs="$app/Contents/Resources"
 else
   exe="$out/MSD-WetLab"
@@ -36,7 +37,7 @@ fi
 for cmd in myskydive myskydive-gui; do
   install -m755 "$rust/$cmd" "$exe/$cmd"
 done
-cp arm_lab/{WetLab.md,HARNESS.md,ROBOT_IO.md,LICENSE-GenieSimAssets.txt} "$docs/"
+cp arm_lab/{WetLab.md,HARNESS.md,LIVE_PROTOCOL.md,ROBOT_IO.md,LICENSE-GenieSimAssets.txt} "$docs/"
 if [[ "$(uname -s)" = Darwin ]]; then
   codesign --force --deep --sign - "$app"
   codesign --verify --deep --strict "$app"

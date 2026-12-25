@@ -49,7 +49,7 @@ def resources(action):
         )
     if op in ("reach", "track", "move", "joints", "_cast"):
         return (arm + "_arm",)
-    if op in ("hand", "maintain_grasp", "grip", "open", "close"):
+    if op in ("hand", "request_release", "maintain_grasp", "grip", "open", "close"):
         return (arm + "_hand",)
     if op in ("external_target", "wait"):
         return ()

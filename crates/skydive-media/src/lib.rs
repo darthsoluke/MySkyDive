@@ -1,6 +1,8 @@
 pub mod audio;
 pub mod capture;
 pub mod compositor;
+pub mod keyword_stop;
+pub mod live_audio;
 pub mod sei;
 pub mod tile_scaler;
 

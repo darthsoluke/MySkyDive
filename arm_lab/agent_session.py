@@ -16,6 +16,7 @@ class Session:
         self.prompt = prompt
         self.provider = provider
         self.model = model
+        self.voice = False
         self.selected = view.selected
         self.interjection = None
         self.closed = closed
@@ -38,9 +39,15 @@ class Session:
             dex.update(cell.cube_forecast())
         return state
 
-    def request(self, view, history):
+    def request(self, view, history, head=None):
         buf = BytesIO()
-        Image.fromarray(view.rgba).convert("RGB").resize((1008, 630)).save(buf, "JPEG", quality=86)
+        if self.voice:
+            if head is None:
+                raise ValueError("没有可用的机器人视角")
+            image = Image.fromarray(head).convert("RGB")
+        else:
+            image = Image.fromarray(view.rgba).convert("RGB").resize((1008, 630))
+        image.save(buf, "JPEG", quality=86)
         catalog = view.catalog()
         state = self.observation(view.cell)
         relevant = {
@@ -102,8 +109,8 @@ class Session:
             "objects": objects,
             "state": state,
             "previous": history[-6:],
-            "width": 1008,
-            "height": 630,
+            "width": image.width,
+            "height": image.height,
             "jpeg": base64.b64encode(buf.getvalue()).decode("ascii"),
         }
         if self.closed:

@@ -79,6 +79,16 @@ class Coordinator:
         self.spec = None
         self.staged = False
 
+    def live_correction(self):
+        self.invalidate("实时纠偏", True)
+        self.planner.cancel_epoch(self.epoch)
+        self.requests.clear()
+        self.deferred = None
+        self.appended = False
+        self.epoch = max(self.backend.epoch, self.epoch) + 1
+        self.track("实时纠偏", False)
+        return self.epoch
+
     def switch_model(self):
         old = self.epoch
         self.epoch = max(old, self.backend.epoch) + 1

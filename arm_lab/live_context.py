@@ -1,0 +1,188 @@
+"""Bind each model call to the last explicitly advertised robot and planner context."""
+
+import json
+import time
+from collections import deque
+from uuid import uuid4
+
+from coordinator import HumanIntent
+from intent_arbiter import ActionEnvelope, CommandSource, resources
+
+FIELDS = {
+    "observe": set(),
+    "report": {"text"},
+    "request_plan": {"text"},
+    "gaze": {"head_yaw", "head_pitch"},
+    "reach": {"x", "y", "z"},
+    "track": {"target_id", "delta_position_mm"},
+    "request_release": {"target_id"},
+    "slow": {"speed_scale"},
+    "hold": set(),
+    "cancel_action": set(),
+    "amend": {"delta_position_mm", "speed_scale", "reference_frame"},
+}
+
+
+class LiveContext:
+    def __init__(self, backend, coordinator, plan, corrected):
+        self.backend = backend
+        self.coordinator = coordinator
+        self.plan = plan
+        self.corrected = corrected
+        self.live_id = uuid4().hex
+        self.generation = 0
+        self.context_version = 0
+        self.key = None
+        self.connected = False
+        self.seen = deque(maxlen=2048)
+        self.owned = None
+
+    def connect(self, generation):
+        if generation <= self.generation:
+            return False
+        self.generation = generation
+        self.connected = True
+        self.key = None
+        self.seen.clear()
+        return True
+
+    def disconnect(self):
+        self.connected = False
+        self.key = None
+        if self.owned:
+            f = self.backend.latest()
+            if self.owned == (f.epoch, f.execution.action_id) and f.robot["busy"]:
+                self.backend.steer(self.envelope(f, {"op": "hold"}))
+            self.owned = None
+
+    def signature(self, f):
+        return (
+            f.session_id,
+            f.epoch,
+            f.execution.action_id,
+            f.revisions.get("motion", 0),
+            f.revisions.get("head", 0),
+            f.tray_revision,
+            self.coordinator.epoch,
+            f.robot["busy"],
+            f.execution.paused,
+            f.grasp.object_id,
+            f.revisions.get("grasp", 0),
+        )
+
+    def header(self):
+        return {
+            "live_id": self.live_id,
+            "generation": self.generation,
+            "epoch": self.key[1],
+            "action_id": self.key[2],
+            "revision": self.key[3],
+            "context_version": self.context_version,
+        }
+
+    def publish(self, f):
+        key = self.signature(f)
+        if not self.connected or self.key == key:
+            return None
+        self.key = key
+        self.context_version += 1
+        return dict(
+            op="live_event",
+            **self.header(),
+            text=json.dumps(
+                self.describe(f) | {"context_version": self.context_version}, ensure_ascii=False
+            ),
+        )
+
+    @staticmethod
+    def describe(f):
+        return {
+            "tcp_mm": f.robot["tcp_mm"],
+            "held": f.grasp.object_id,
+            "action": (f.execution.active_action or {}).get("op"),
+            "state": f.execution.state.value,
+            "head_pitch": f.robot["body"]["head_pitch"],
+        }
+
+    @staticmethod
+    def envelope(f, action):
+        op = action["op"]
+        locks = (
+            resources(f.execution.active_action or {"op": "wait"})
+            if op in ("slow", "hold", "cancel", "amend")
+            else resources(action)
+        )
+        from skill_runtime import SkillRuntime
+
+        return ActionEnvelope.create(
+            action,
+            f.session_id,
+            f.epoch,
+            f.execution.action_id,
+            f.revisions.get(SkillRuntime.group(action), 0),
+            f.seq,
+            source=CommandSource.SKILL,
+            locks=locks,
+        )
+
+    def dispatch(self, msg, observation=None):
+        if (
+            not self.connected
+            or not self.key
+            or any(msg.get(k) != v for k, v in self.header().items())
+        ):
+            raise ValueError("实时上下文过期")
+        if "received_ns" in msg and time.monotonic_ns() - msg["received_ns"] > 200_000_000:
+            raise ValueError("实时工具到达超时")
+        cid = msg["call_id"]
+        if not cid or cid in self.seen:
+            raise ValueError("工具调用重复或已撤销")
+        self.seen.append(cid)
+        f = self.backend.latest()
+        if self.signature(f) != self.key:
+            raise ValueError("机器人状态已变化")
+        name, args = msg["name"], msg["arguments"]
+        if name not in FIELDS or not isinstance(args, dict) or not args.keys() <= FIELDS[name]:
+            raise ValueError("工具参数无效")
+        if name == "observe":
+            info = self.describe(f)
+            if (
+                observation
+                and observation.valid
+                and 0 <= time.monotonic_ns() - observation.capture_ns <= 100_000_000
+            ):
+                info["tracking_tray_mm"] = observation.position_mm
+            return info
+        if name in ("request_plan", "report"):
+            text = args["text"]
+            if not isinstance(text, str) or not text.strip() or len(text) > 1200:
+                raise ValueError("文本无效")
+            if name == "request_plan":
+                self.plan(HumanIntent(text, source="voice"))
+            return {"text": text}
+        if f.execution.paused:
+            raise ValueError("已暂停")
+        action = dict(args, op="cancel" if name == "cancel_action" else name)
+        if name in ("track", "request_release"):
+            if args.get("target_id", "tracking_tray") != "tracking_tray":
+                raise ValueError("仅允许跟踪空托盘")
+            action["target_id"] = "tracking_tray"
+            if name == "track":
+                if (
+                    not observation
+                    or not observation.valid
+                    or observation.valid_frames < 3
+                    or observation.revision != f.tray_revision
+                ):
+                    raise ValueError("请低头观察托盘")
+                action["target_revision"] = observation.revision
+                action.setdefault("delta_position_mm", [0, 0, 110])
+        result = self.backend.steer(self.envelope(f, action))
+        if not result.accepted:
+            raise ValueError(result.reason)
+        if name != "gaze":
+            epoch = self.coordinator.live_correction()
+            self.corrected(epoch)
+            now = self.backend.latest()
+            self.owned = (now.epoch, now.execution.action_id)
+        return {"accepted": True}

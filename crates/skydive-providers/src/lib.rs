@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod live;
 pub mod mcp;
 pub mod mock;
 pub mod openai_compat;

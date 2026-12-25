@@ -1,0 +1,48 @@
+use super::live_protocol;
+use serde_json::{json, Value};
+use skydive_providers::live::TOOLS;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+pub struct Registry {
+    seen: HashSet<String>,
+    pending: HashMap<String, String>,
+}
+impl Registry {
+    pub fn start(&mut self, ev: &mut Value, s: &Value) -> Option<Value> {
+        let id = ev["call_id"].as_str()?.to_owned();
+        let name = ev["name"].as_str()?.to_owned();
+        if !TOOLS.contains(&name.as_str())
+            || self.seen.len() >= 4096
+            || !self.seen.insert(id.clone())
+        {
+            return None;
+        }
+        let args = ev["arguments"].as_object_mut()?;
+        let ver = args.remove("context_version");
+        let ok = self.pending.len() < 64
+            && (ver.as_ref() == Some(&s["context_version"]) || name == "observe");
+        if ok {
+            self.pending.insert(id.clone(), name.clone());
+        }
+        Some(
+            json!({"op":"live_tool_result","call_id":id,"name":name,"result":{"accepted":ok,"context_version":s["context_version"],"epoch":s["epoch"],"action_id":s["action_id"],"revision":s["revision"]}}),
+        )
+    }
+    pub fn finish(&mut self, v: &Value, s: &Value) -> bool {
+        live_protocol::matches(v, s)
+            && v["call_id"].as_str().is_some_and(|id| {
+                self.pending.get(id).is_some_and(|name| v["name"] == *name)
+                    && self.pending.remove(id).is_some()
+            })
+    }
+    pub fn cancel(&mut self, id: &str) {
+        self.pending.remove(id);
+    }
+    pub fn drain(&mut self) -> Vec<Value> {
+        self.pending
+            .drain()
+            .map(|(id, _)| json!({"type":"tool_cancelled","call_id":id}))
+            .collect()
+    }
+}

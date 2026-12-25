@@ -69,6 +69,10 @@ def receive(pipe, queue, done):
 
 
 def command(c, op, arg):
+    if op == "live_stop":
+        received = c.seq
+        c.steer(c.skills.envelope({"op": "stop"}))
+        return received, c.seq
     if op == "steer":
         return c.steer(arg)
     if op == "observe_target":

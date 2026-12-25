@@ -22,6 +22,16 @@ def check(window, bin_dir):
         check=True,
     )
     assert len(json.loads(status.stdout)["providers"]) == 4
+    assert not window.voice.isChecked() and window.live is None
+    probe = subprocess.run(
+        [str(program), "lab-live"],
+        input='{"v":1,"op":"live_providers"}\n',
+        capture_output=True,
+        encoding="utf8",
+        timeout=15,
+        check=True,
+    )
+    assert len(json.loads(probe.stdout)["models"]) == window.live_model.count() == 3
     import cv2
 
     sample = np.zeros((12, 24, 3), "u1")

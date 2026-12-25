@@ -34,6 +34,8 @@ from dex_ui import ContactDisplay, task_menu
 from execution import ExecutionCommand
 from flow import Flow, Mark
 from lab_world import VERBS
+from live_client import MODELS, LiveClient
+from live_context import LiveContext
 from planner_client import PlannerClient
 from planning_track import PlanningTrack
 from PyQt6.QtCore import QSettings, QSignalBlocker, QStandardPaths, Qt, QTimer
@@ -145,6 +147,7 @@ class Lab(QMainWindow):
         self.session = None
         self.history = []
         self.results_seen = 0
+        self.live = None
         self.build_ui()
         self.coordinator = Coordinator(
             self.cell, self.planner, self.trace.add, self.tracks.set_plan
@@ -269,6 +272,19 @@ class Lab(QMainWindow):
         self.prompt.setMaxLength(1200)
         self.prompt.returnPressed.connect(self.submit)
         line.addWidget(self.prompt, 1)
+        self.voice = button(line, "语音", self.toggle_voice, "voice")
+        self.voice.setCheckable(True)
+        self.voice.setToolTip("仅开启后使用麦克风和机器人视角。Esc 关闭并急停")
+        self.live_model = QComboBox()
+        self.live_model.setAccessibleName("实时模型")
+        self.live_model.setFixedWidth(168)
+        for title, model in MODELS.items():
+            self.live_model.addItem(title, model)
+        self.live_model.activated.connect(
+            lambda _: self.voice.isChecked() and self.toggle_voice(True)
+        )
+        line.addWidget(self.live_model)
+        self.live_model.hide()
         self.loop = button(line, "闭环", self.loop_mode, "flat")
         self.loop.setCheckable(True)
         self.loop.setChecked(True)
@@ -306,6 +322,127 @@ class Lab(QMainWindow):
         self.go = button(line, "↑", self.submit, "go")
         self.go.setToolTip("Enter 改道  ·  Shift+Enter 追加  ·  Esc 停止")
         layout.addWidget(composer)
+
+    def live_correction(self, epoch):
+        self.epoch = epoch
+        self.pending = False
+        self.interrupted = None
+        self.end_session()
+        self.run = None
+        self.flow.clear()
+        self.signal.busy = False
+
+    def detach_live(self, live):
+        live.context.disconnect()
+        if self.session and self.session.voice:
+            if self.cell.busy:
+                self.cell.steer(live.context.envelope(self.cell.latest(), {"op": "hold"}))
+            self.live_correction(self.coordinator.live_correction())
+
+    def close_live(self):
+        live, self.live = self.live, None
+        if live:
+            live.done.set()
+            try:
+                self.detach_live(live)
+            finally:
+                live.close()
+        self.voice.setChecked(False)
+        self.tracks.set_live("")
+
+    @guarded
+    def toggle_voice(self, on):
+        self.close_live()
+        self.live_model.setVisible(on)
+        if not on:
+            return
+        context = LiveContext(self.cell, self.coordinator, self.submit_intent, self.live_correction)
+        try:
+            self.live = LiveClient(
+                BIN / ("myskydive.exe" if sys.platform == "win32" else "myskydive"),
+                context,
+                self.live_model.currentData(),
+            )
+        except OSError:
+            self.status("无法启动实时服务", True)
+            return
+        self.voice.setChecked(True)
+        self.live.event.connect(self.live_event)
+        self.live.start()
+        self.tracks.set_live("连接中")
+
+    def publish_live(self):
+        if self.live:
+            msg = self.live.context.publish(self.cell.frame)
+            if msg:
+                self.live.send(msg)
+
+    @guarded
+    def live_event(self, msg):
+        live = self.live
+        if not live or self.sender() is not live:
+            return
+        kind = msg["type"]
+        ctx = live.context
+        if kind == "local_stop":
+            self.trace.add("本地急停", "撤销全部运动权限")
+            self.stop()
+        elif kind in ("error", "closed"):
+            message = msg.get("message", "实时连接关闭")
+            self.close_live()
+            self.trace.add("实时", message)
+            self.status(message, True)
+        elif kind == "connected":
+            if ctx.connect(msg["generation"]):
+                self.tracks.set_live("在线")
+                self.trace.add("实时", self.live_model.currentText())
+                self.publish_live()
+        elif kind == "context_rejected":
+            self.trace.add("拒绝", "上下文已过期")
+        elif kind == "reconnecting":
+            self.detach_live(live)
+            self.tracks.set_live("重连")
+            self.trace.add("实时", "断线，旧工具失效")
+        elif kind == "transcript":
+            self.trace.add("字幕", msg["text"])
+            self.tracks.set_live(msg["text"][:12])
+        elif kind == "interrupted" and msg.get("scope") in ("action", "task"):
+            if ctx.generation == msg["generation"] == live.generation:
+                if self.cell.busy:
+                    self.cell.steer(ctx.envelope(self.cell.latest(), {"op": "hold"}))
+                self.live_correction(self.coordinator.live_correction())
+                self.publish_live()
+        elif kind == "tool_cancelled":
+            if ctx.generation == msg["generation"]:
+                ctx.seen.append(msg["call_id"])
+        elif kind == "tool_call" and live.online.is_set() and not live.stopped.is_set():
+            if (
+                msg["generation"] != live.generation
+                or msg["barrier"] != live.barrier
+                or (msg["generation"], msg["call_id"]) in live.cancelled
+            ):
+                return
+            try:
+                result = ctx.dispatch(msg, live.sensor.observation if live.sensor else None)
+                self.trace.add("实时纠偏", msg["name"] + "  " + result.get("text", ""))
+            except (KeyError, ValueError, TypeError, OverflowError) as exc:
+                result = {"accepted": False, "reason": str(exc)}
+                self.trace.add("拒绝", msg["name"] + "  " + str(exc))
+            fields = {
+                k: msg[k]
+                for k in (
+                    "live_id",
+                    "generation",
+                    "epoch",
+                    "context_version",
+                    "action_id",
+                    "revision",
+                    "name",
+                    "call_id",
+                )
+            }
+            live.send(dict(op="live_tool_result", **fields, result=result))
+            self.publish_live()
 
     def toggle_lookahead(self, on):
         self.preferences.setValue("lookahead", on)
@@ -625,6 +762,10 @@ class Lab(QMainWindow):
     @guarded
     def submit(self, checked=False):
         text = self.prompt.text().strip()
+        if text.strip(" .,!。！，").casefold() in ("停止", "停下", "紧急停止", "stop", "emergency stop"):
+            self.prompt.clear()
+            self.stop()
+            return
         if not text:
             return
         if not self.profiles:
@@ -686,6 +827,7 @@ class Lab(QMainWindow):
             self.model.currentText().strip(),
             epoch=self.epoch,
         )
+        self.session.voice = intent.source == "voice"
         self.session.selected = intent.selected
         if intent.mode == "append":
             self.session.closed = True
@@ -697,6 +839,8 @@ class Lab(QMainWindow):
 
     def collect_events(self):
         for event in self.cell.poll_events():
+            if event.kind in ("release_denied", "tracking_lost"):
+                self.trace.add("拒绝", event.detail.get("reason", "目标丢失，制动并重新观察"))
             self.coordinator.on_execution_event(event)
             if self.run is not None:
                 row = asdict(event)
@@ -737,12 +881,30 @@ class Lab(QMainWindow):
         self.trace.add("观察", f"第 {seq} 次观察  ·  {self.cell.status}")
         self.status(f"{task.model}  /  第 {seq} 次决策…")
         self.view.render_frame()
-        self.coordinator.request(task.request(self.view, self.history))
+        try:
+            self.coordinator.request(self.plan_payload())
+        except ValueError as exc:
+            self.pending = False
+            self.suspend_plan(str(exc))
+
+    def plan_payload(self):
+        if self.session.voice:
+            sensor = self.live.sensor if self.live else None
+            frame = sensor.last if sensor else None
+            if not frame or frame.age_ms > 100:
+                raise ValueError("实时相机未就绪")
+            return self.session.request(self.view, self.history, frame.rgba["head"])
+        return self.session.request(self.view, self.history)
 
     @guarded
     def dispatch_result(self, ctx, result):
         if ctx.get("op") in ("models", "providers"):
             self.receive(ctx, result)
+            return
+        if self.live and (
+            self.live.stopped.is_set()
+            or (self.session and self.session.voice and not self.live.online.is_set())
+        ):
             return
         if self.coordinator.on_plan_result(ctx, result):
             self.receive(ctx, result)
@@ -1100,6 +1262,7 @@ class Lab(QMainWindow):
         if not self.cell.sync():
             return
         self.collect_events()
+        self.publish_live()
         if self.run is None:
             self.view.render_frame(dt)
             self.refresh()
@@ -1139,7 +1302,7 @@ class Lab(QMainWindow):
             )
             self.show_results(self.view.selected)
         self.view.render_frame(dt)
-        if self.cell.busy:
+        if self.cell.busy and not (self.session and self.session.voice):
             self.coordinator.on_observation(
                 self.cell.frame, self.session, lambda: self.session.request(self.view, self.history)
             )
@@ -1253,6 +1416,7 @@ class Lab(QMainWindow):
         if self.pending:
             self.flow.clear()
         self.epoch = self.coordinator.stop()
+        self.toggle_voice(False)
         self.signal.busy = False
         self.pending = self.paused = self.view.paused = False
         if self.run is not None:
@@ -1279,6 +1443,7 @@ class Lab(QMainWindow):
 
     def closeEvent(self, event):
         self.tick_timer.stop()
+        self.close_live()
         self.cancel_request()
         self.cell.close()
         self.planner.close()

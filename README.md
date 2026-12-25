@@ -161,3 +161,7 @@ myskydive/
 ## License
 
 MIT OR Apache-2.0
+
+## M4 实时机器人控制
+
+仿真实验室底栏的「语音」每次启动默认关闭。开启后可独立选择 Gemini Live Duplex 1、Gemini 4 Live 或 OpenAI Realtime 2.1。实时观察与纠偏使用机器人头部画面，复杂任务交给原有深度模型。详见 [实时通道和本地停止](arm_lab/LIVE_PROTOCOL.md)。

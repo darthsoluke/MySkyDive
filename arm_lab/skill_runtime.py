@@ -303,9 +303,12 @@ class SkillRuntime:
 
     @staticmethod
     def group(a):
-        return {"gaze": "head", "external_target": "tray", "maintain_grasp": "grasp"}.get(
-            a["op"], "motion"
-        )
+        return {
+            "gaze": "head",
+            "external_target": "tray",
+            "maintain_grasp": "grasp",
+            "request_release": "grasp",
+        }.get(a["op"], "motion")
 
     def locks(self, a):
         if a["op"] in ("amend", "slow", "cancel", "hold"):
@@ -365,6 +368,15 @@ class SkillRuntime:
                 "target_revision"
             ):
                 raise ValueError("目标标识不一致")
+            if cmd.source == CommandSource.SKILL and op in ("track", "reach", "request_release"):
+                from execution import ExecutionCommand
+
+                # Freshness was checked by the arbiter on this same tick.
+                # submit rechecks target revision and ReleaseGuard at opening.
+                return c.submit(
+                    ExecutionCommand((a,), cmd.epoch + 1, cmd.session_id, cmd.action_id + 1),
+                    source=cmd.source,
+                )
             if cmd.target_track_id is not None:
                 c.guard.release.target(cmd.target_track_id)
                 if cmd.target_revision != c.guard.release.observation.revision:
@@ -437,6 +449,8 @@ class SkillRuntime:
                 skill.scale = scale
                 skill.sweep(c)
                 self.admit(cmd)
+                if cmd.source == CommandSource.SKILL:
+                    c.trim = True
                 self.active = skill
                 self.target_id = a.get("target_id", self.target_id)
                 self.target_revision = a.get("target_revision", self.target_revision)

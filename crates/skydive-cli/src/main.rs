@@ -83,6 +83,8 @@ enum Commands {
     Arm,
     /// Plan G1 simulation actions from a selected object, prompt and rendered frame (JSON lines)
     Lab,
+    /// Persistent robot audio, optical frames and skill calls (JSONL v1)
+    LabLive,
     /// Save DEEPSEEK_API_KEY in the local MSD profile (DPAPI on Windows, mode 0600 on Unix)
     ConfigureDeepseek,
     /// Run a single Skydive turn end-to-end across all subsystems
@@ -245,6 +247,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Commands::Arm => session::arm::serve().await?,
+        Commands::LabLive => session::lab::live_bridge::serve().await?,
         Commands::Lab => session::lab::serve().await?,
         Commands::ConfigureDeepseek => {
             let key = load_env_credentials()

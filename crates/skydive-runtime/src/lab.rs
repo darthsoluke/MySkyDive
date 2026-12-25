@@ -14,6 +14,11 @@ use skydive_providers::{
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 mod dispatcher;
+pub mod live_bridge;
+mod live_protocol;
+mod live_tools;
+#[cfg(test)]
+mod live_tests;
 
 const POLICY: &str = r#"你是 MSD 智元 G1 在封闭物理仿真中的控制器。只操作虚拟场景，不控制桌面、相机、外部工具或实体设备，不设计化学或生物实验流程。
 本轮任务由 prompt 和人类 interjection 给出。replace 表示用户已撤销旧目标，优先执行最新改道要求。append 表示当前动作完成后接续追加目标。改道时保留夹持，不重复抓取已持有的物体。measuring_set 是已摆满器皿的量器托盘，不能承托新物品。托盘不可承托或目标被占用时，保持夹持，空计划说明具体原因，禁止擅自替换成 A 区或别处。明确指定 A 区时若已持瓶可直接 transfer，无须先松开。

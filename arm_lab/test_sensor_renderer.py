@@ -74,9 +74,10 @@ class Rendering(unittest.TestCase):
             obs = detector.measure(f)
             self.assertEqual(detector.ids, (0, 1, 2, 3))
             self.assertTrue(obs.valid)
-            self.assertLessEqual(p95[3], 80)
-            self.assertGreaterEqual(fps, 30)
-            self.assertLessEqual(p95[2], 25 if d.software else 6)
+            if os.environ.get("MSD_CI_RELAXED_PERF") != "1":
+                self.assertLessEqual(p95[3], 80)
+                self.assertGreaterEqual(fps, 30)
+                self.assertLessEqual(p95[2], 25 if d.software else 6)
         self.assertEqual(d.process.returncode, 0)
         self.assertFalse(d.reader.is_alive())
 

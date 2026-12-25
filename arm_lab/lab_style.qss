@@ -50,3 +50,5 @@ QLabel#executionTrack {color:#83f5ef; font:13px "Cascadia Mono","Consolas"}
 QLabel#planningTrack {color:#fc75c4; font:13px "Cascadia Mono","Consolas"}
 QPushButton#lookahead {border:1px solid #493354; color:#bbaacb; padding:5px 8px}
 QPushButton#lookahead:checked {background:#102e32; border-color:#58cfcc; color:#83f5ef}
+
+QPushButton#voice:checked { background: #28243c; color: #83f5ef; border: 1px solid #617fa5; }

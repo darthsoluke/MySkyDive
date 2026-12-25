@@ -12,6 +12,10 @@ from PyQt6.QtWidgets import (
 )
 
 COLORS = {
+    "本地急停": "#ff9082",
+    "拒绝": "#ffb874",
+    "字幕": "#83f5ef",
+    "实时纠偏": "#fc5fbe",
     "预取命中": "#83f5ef",
     "预取开始": "#c6a2ff",
     "预取废弃": "#ffb874",

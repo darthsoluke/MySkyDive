@@ -23,7 +23,12 @@ class PlanningTrack(QWidget):
         self.started = None
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.draw_time)
+        self.live = ""
         self.set_plan("待命", False)
+
+    def set_live(self, text):
+        self.live = " · " + text if text else ""
+        self.draw_time()
 
     def set_plan(self, text, running):
         self.text = text
@@ -37,7 +42,7 @@ class PlanningTrack(QWidget):
 
     def draw_time(self):
         suffix = f"  {time.monotonic() - self.started:.1f}s" if self.started else ""
-        self.planning.setText("◇  " + self.text + suffix)
+        self.planning.setText("◇  " + self.text + suffix + self.live)
 
     def update_motion(self, frame):
         e = frame.execution

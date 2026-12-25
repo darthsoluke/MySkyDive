@@ -151,14 +151,14 @@ class SimulationBackend:
                 raise RuntimeError("仿真进程已断开")
             self.serial += 1
             i = self.serial
-            urgent = op == "halt" or (
+            urgent = op in ("halt", "live_stop") or (
                 op == "steer" and arg.action.get("op") in ("stop", "hold", "cancel")
             )
             (self.urgent if urgent else self.pipe).send((i, op, arg))
             if not self.cv.wait_for(lambda: i in self.replies or self.closed, 10) or self.closed:
                 raise RuntimeError("控制进程未响应")
             value, error = self.replies.pop(i)
-        if op != "observe_target":
+        if op not in ("observe_target", "live_stop"):
             self.sync()
         if error:
             raise ValueError(error)
@@ -228,6 +228,10 @@ class SimulationBackend:
         result = self.submit(ExecutionCommand(tuple(tasks), self.epoch + 1, session_id, action_id))
         if not result.accepted:
             raise ValueError(result.reason)
+
+    def live_stop(self):
+        """May be called on L's reader while Qt is busy. No UI mirror writes."""
+        return self._send("live_stop")
 
     def stop(self):
         self.request_halt(HaltRequest(self.epoch + 1, HaltReason.STOP))
