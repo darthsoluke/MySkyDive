@@ -52,6 +52,7 @@ fn parameters(name: &str) -> &'static [&'static str] {
             "limit_n",
             "offset_mm",
             "stiffness",
+            "mobile_follow",
         ],
         "apply_wrench" => &[
             "part",
@@ -165,6 +166,7 @@ pub fn valid_physical(name: &str, args: &Value) -> bool {
             "duration_s" => gt_le(0., 10.),
             "max_travel_mm" => gt_le(0., 200.),
             "stiffness" => range(50., 4000.),
+            "mobile_follow" => v.is_boolean(),
             "torque_nm" => {
                 obj.is_none_or(|o| matches!(o, "dial" | "oven_2_door")) && range(-2., 2.)
             }
@@ -341,6 +343,7 @@ impl Capabilities {
                         json!({"type":"string"})
                     }
                     "part" | "action" => json!({"type":"string"}),
+                    "mobile_follow" => json!({"type":"boolean"}),
                     "direction" | "tangent" | "offset_mm" | "target_mm" => {
                         json!({"type":"array","items":{"type":"number"}})
                     }

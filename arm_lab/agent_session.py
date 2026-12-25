@@ -6,6 +6,7 @@ from io import BytesIO
 from uuid import uuid4
 
 from articulated import DRAWER
+from attempt_ledger import AttemptLedger
 from observation import thaw
 from perception_mode import PerceptionMode
 from physical_context import hidden_ids, model_state, redact
@@ -29,6 +30,7 @@ class Session:
         self.interjection = None
         self.closed = closed
         self.steps = []
+        self.ledger = AttemptLedger()
         self.start_dex = self.observation(view.cell)["dex"]
         self.start_body = view.cell.state()["body"]
         self.start = time.monotonic()
@@ -155,12 +157,16 @@ class Session:
             "jpeg": base64.b64encode(buf.getvalue()).decode("ascii"),
         }
         if self.closed:
+            ledger_summary = self.ledger.summary()
+            if ledger_summary["attempts"]:
+                state["attempt_ledger"] = ledger_summary
             payload["feedback"] = {
                 "step": len(self.steps) + 1,
                 "start_dex": self.start_dex,
                 "start_body": self.start_body,
                 "steps": self.steps,
                 "last_action": self.steps[-1]["action"] if self.steps else None,
+                "attempt_ledger": ledger_summary,
             }
         if hidden:
             for k in (
@@ -214,6 +220,17 @@ class Session:
             elif current["mode"] == "puzzle":
                 outcome.update(solved=current["is_solved"], facelets=current["facelets"])
             self.steps.append({"action": detail["action"], "outcome": outcome})
+            self.ledger.record(
+                detail["action"],
+                outcome,
+                active_contacts=state.get("active_contacts"),
+            )
+        if not any(e["kind"] == "action_finished" for e in run["events"]) and run.get("action"):
+            self.ledger.record(
+                run["action"],
+                outcome,
+                active_contacts=run["state"].get("active_contacts"),
+            )
         return outcome
 
     def history(self):

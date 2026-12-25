@@ -276,6 +276,7 @@ class ActionConstraints:
             "joints",
             "move",
             "hand",
+            "hand_posture",
             "open",
             "close",
             "grip",
@@ -295,6 +296,7 @@ class ActionConstraints:
             "track",
             "joints",
             "hand",
+            "hand_posture",
             "open",
             "close",
             "grip",
@@ -349,6 +351,7 @@ class ActionConstraints:
                 "target_id",
                 "reference_frame",
                 "strategy",
+                "posture",
             ):
                 if not isinstance(v, str):
                     raise ValueError("标识无效")
@@ -370,6 +373,10 @@ class ActionConstraints:
             raise ValueError("未知目标")
         if op == "hand" and not step.get("arm"):
             raise ValueError("未指定手")
+        if op == "hand_posture":
+            from hand_postures import posture_angles_deg
+
+            posture_angles_deg(step.get("posture"), step.get("strength", 1.0))
         if op in ("move", "reach") and not internal:
             xyz = vector([step.get(k) for k in "xyz"], 3)
             if -485 < xyz[0] < 595 and -400 < xyz[1] < 90 and xyz[2] < 0:

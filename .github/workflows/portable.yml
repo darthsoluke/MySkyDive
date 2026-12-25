@@ -119,6 +119,9 @@ jobs:
           python arm_lab/test_scene_physics.py
           python arm_lab/test_free_contact.py
           python arm_lab/test_arbitrary_interaction.py
+          python arm_lab/test_m9_physics.py
+          python arm_lab/test_m10_bimanual_postures.py
+          python arm_lab/test_m11_m12_grounding_ledger.py
       - name: Exercise native graphics context
         if: runner.os == 'macOS'
         working-directory: arm_lab

@@ -203,6 +203,18 @@ class Lab(QMainWindow):
         self.trace = TracePanel(self.view)
         self.last_action = None
         button(head, "执行记录", self.trace.toggle, "flat")
+        self.hud_btn = button(
+            head,
+            "力矢量",
+            lambda checked: (
+                setattr(self.view, "show_physics_hud", bool(checked)),
+                self.view.update(),
+            ),
+            "flat",
+        )
+        self.hud_btn.setCheckable(True)
+        self.hud_btn.setChecked(True)
+        self.hud_btn.setToolTip("在 3D 视口叠加显示实时接触力矢量箭头与选中物体拉手运动轴")
         self.views = QComboBox()
         self.views.setObjectName("flat")
         self.views.addItems(

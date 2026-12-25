@@ -38,6 +38,7 @@ class Viewport(QWidget):
         self.selected = None
         self.pointer = None
         self.approach = None
+        self.show_physics_hud = True
         self.setMouseTracking(True)
         self.hud = Highlights(self)
         self.drag = None
@@ -217,6 +218,10 @@ class Viewport(QWidget):
         painter.fillRect(self.rect(), QColor("#060608"))
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.drawImage(self.bounds(), self.image)
+        if self.show_physics_hud:
+            from physics_hud import draw_physics_hud
+
+            draw_physics_hud(painter, self.camera, self.bounds(), self.cell, selected=self.selected)
         self.hud.draw(painter)
         if self.cell.busy and self.cell.route_points:
             self.draw_route(painter)

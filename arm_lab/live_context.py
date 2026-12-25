@@ -46,6 +46,7 @@ PHYSICAL_FIELDS = {
         "limit_n",
         "offset_mm",
         "stiffness",
+        "mobile_follow",
     },
     "apply_wrench": {
         "part",

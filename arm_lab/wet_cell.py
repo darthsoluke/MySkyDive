@@ -672,6 +672,20 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
                 )
             ):
                 raise ValueError("目标无法承托或已被占用，保持夹持")
+            if op == "hand_posture":
+                from hand_postures import posture_angles_deg
+
+                side = step.get("arm", "right")
+                angles = posture_angles_deg(step.get("posture"), step.get("strength", 1.0))
+                self.world.begin_sweep(self, side)
+                self.status = f"切换手型({step.get('posture')})"
+                yield {
+                    "op": "hand",
+                    "arm": side,
+                    "angles": angles,
+                    "duration": step.get("duration", 0.32),
+                }
+                continue
             if op in ("move", "hand", "joints"):
                 self.world.begin_sweep(self, step.get("arm") or "right")
             if op in ("spin", "twist", "scramble"):

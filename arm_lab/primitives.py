@@ -21,11 +21,13 @@ from grasp_controller import CONFIG, synergy
 from mechanism_observer import contents, load, support_force, weight
 from physical_world import STATION
 
-FREE_OPS = ("approach_contact", "compliant_move", "apply_wrench")
+FREE_OPS = ("approach_contact", "compliant_move", "apply_wrench", "bimanual_move")
 
 
 def is_free_contact(a):
     op = a.get("op")
+    if op == "bimanual_move":
+        return True
     if op not in FREE_OPS:
         return False
     key = a.get("object")
@@ -60,8 +62,10 @@ def _validate_free_contact(c, a):
         raise ValueError("物理对象标识无效")
     if "free_pose" in a and not isinstance(a["free_pose"], bool):
         raise ValueError("free_pose 必须为布尔值")
-    for k in ("direction", "tangent", "delta_mm", "normal"):
-        if k in a:
+    if "mobile_follow" in a and not isinstance(a["mobile_follow"], bool):
+        raise ValueError("mobile_follow 必须为布尔值")
+    for k in ("direction", "tangent", "delta_mm", "normal", "left_direction", "right_direction"):
+        if k in a and a[k] is not None:
             _check_vec3(a[k], nonzero=True)
     for k in ("target_mm", "offset_mm"):
         if k in a:
@@ -112,6 +116,23 @@ def _validate_free_contact(c, a):
             not _is_num(a["max_travel_mm"]) or not 1 <= a["max_travel_mm"] <= 450
         ):
             raise ValueError("最大行程超出范围")
+    elif op == "bimanual_move":
+        if not any(a.get(k) is not None for k in ("direction", "left_direction", "right_direction")):
+            raise ValueError("双臂协同运动需要运动方向")
+        for dk in ("distance_mm", "left_distance_mm", "right_distance_mm"):
+            if dk in a and (not _is_num(a[dk]) or not 0 <= abs(a[dk]) <= 450):
+                raise ValueError("双臂运动距离超出范围")
+        if "speed_mm_s" in a and (not _is_num(a["speed_mm_s"]) or not 5 <= a["speed_mm_s"] <= 250):
+            raise ValueError("速度超出范围")
+        if "squeeze_n" in a and (not _is_num(a["squeeze_n"]) or not 0 <= a["squeeze_n"] <= 15):
+            raise ValueError("对捏力超出范围")
+        for fk in ("left_force_n", "right_force_n"):
+            if fk in a and (not _is_num(a[fk]) or not -15 <= a[fk] <= 15):
+                raise ValueError("双臂施力超出范围")
+        if "limit_n" in a and (not _is_num(a["limit_n"]) or not 0 < a["limit_n"] <= 40):
+            raise ValueError("力限超出范围")
+        if "stiffness" in a and (not _is_num(a["stiffness"]) or not 0 <= a["stiffness"] <= 5000):
+            raise ValueError("刚度超出范围")
 
 
 def validate(c, a):
@@ -206,6 +227,7 @@ def validate(c, a):
 def handles(c, a):
     return (
         a.get("op") in OPS
+        or a.get("op") == "bimanual_move"
         or (
             a.get("object") in STATION
             and a.get("op") in ("pick", "place", "navigate", "inspect", "return")
@@ -268,6 +290,8 @@ class PrimitiveRuntime:
                     yield from free_contact.compliant_move(c, a)
                 elif op == "apply_wrench":
                     yield from free_contact.apply_wrench(c, a)
+                elif op == "bimanual_move":
+                    yield from free_contact.bimanual_move(c, a)
             else:
                 if c.held and op not in (
                     "support",

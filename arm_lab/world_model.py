@@ -225,6 +225,42 @@ class WorldModel:
         self.tracks[track.label] = track
         self.revision += 1
 
+    def ingest_grounded_point(
+        self,
+        label: str,
+        grounded,
+        *,
+        contained_in: str | None = None,
+        supported_by: str | None = None,
+        now_ns: int | None = None,
+    ) -> TrackedObject:
+        """Record an open-vocabulary pure-RGB-D grounded 3D point (zero ground truth)."""
+        now_ns = monotonic_ns() if now_ns is None else now_ns
+        existing = self.tracks.get(label)
+        bmin = np.asarray(grounded.bbox_min_mm, dtype=float)
+        bmax = np.asarray(grounded.bbox_max_mm, dtype=float)
+        span = np.maximum(bmax - bmin, 4.0)
+        cov = tuple(float((0.25 * s) ** 2 + 4.0) for s in span)
+        inferred_c, inferred_s = self._infer_relation(label, grounded.point_mm)
+        c_rel = contained_in if contained_in is not None else inferred_c
+        s_rel = supported_by if supported_by is not None else inferred_s
+        trk = TrackedObject(
+            track_id=existing.track_id if existing is not None else self._alloc_id(label),
+            label=label,
+            pose_mm=grounded.point_mm,
+            covariance_mm2=cov,
+            confidence=float(grounded.confidence),
+            last_seen_seq=int(grounded.frame_seq),
+            last_seen_ns=now_ns,
+            visibility="visible",
+            contained_in=c_rel,
+            supported_by=s_rel,
+            held_by=None,
+        )
+        self.tracks[label] = trk
+        self.revision += 1
+        return trk
+
     def get(self, label: str) -> TrackedObject | None:
         return self.tracks.get(label)
 

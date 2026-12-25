@@ -81,6 +81,10 @@ class SceneEntity:
     dial_axis: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, 1.0], dtype=float))
     width_mm: float = 60.0
     sub_boxes: tuple[tuple[np.ndarray, np.ndarray], ...] | None = None
+    has_liquid: bool = False
+    carrier_key: str | None = None
+    support_z_mm: float = 0.0
+    grasp_up_local: np.ndarray | None = None
 
 
 def _bounds_to_table_mm(lo_cm, hi_cm) -> tuple[np.ndarray, np.ndarray]:
@@ -263,6 +267,23 @@ class ScenePhysicsPool:
         self._live_min = self._home_min.copy()
         self._live_max = self._home_max.copy()
         self._live_handle = self._home_handle.copy()
+        self._movable_indices = np.array(
+            [i for i, e in enumerate(self._entity_list) if e.kind == "movable"], dtype=np.intp
+        )
+        self._drawer_indices = np.array(
+            [i for i, e in enumerate(self._entity_list) if e.kind == "drawer"], dtype=np.intp
+        )
+        self._tray_indices = np.array(
+            [
+                i
+                for i, e in enumerate(self._entity_list)
+                if e.kind == "movable" and e.sub_boxes is not None
+            ],
+            dtype=np.intp,
+        )
+        self._liquid_indices = np.array(
+            [i for i, e in enumerate(self._entity_list) if e.has_liquid], dtype=np.intp
+        )
 
         # Collect robot distal contact geoms dynamically via cell.jmap (never hardcoded).
         hand_gids: list[int] = []
@@ -344,6 +365,7 @@ class ScenePhysicsPool:
         self._any_moved = False
 
         self.active_contacts: list[SceneContact] = []
+        self.last_pour: dict | None = None
         self.force_by_arm: dict[str, np.ndarray] = {
             "left": np.zeros(3, dtype=np.float64),
             "right": np.zeros(3, dtype=np.float64),
@@ -390,6 +412,8 @@ class ScenePhysicsPool:
                 home_base_mm=home_base,
                 width_mm=width_mm,
                 sub_boxes=sub_boxes,
+                has_liquid="liquid" in part_names,
+                support_z_mm=float(home_base[2]),
             )
 
         # 2. Fixture mechanisms: drawers, doors, sashes, blinds, slides, lids, lifts
@@ -542,6 +566,9 @@ class ScenePhysicsPool:
             ent.grasp_offset_mm = None
             ent.grasp_gap_mm = 0.0
             ent.grasp_cmd_gap_mm = 0.0
+            ent.grasp_up_local = None
+            ent.carrier_key = None
+            ent.support_z_mm = float(ent.home_base_mm[2])
             ent.latched = False
             ent.press_ticks = 0
         np.copyto(self._live_min, self._home_min)
@@ -554,6 +581,7 @@ class ScenePhysicsPool:
         self._last_time = -1.0
         self._any_moved = False
         self.active_contacts.clear()
+        self.last_pour = None
         self.force_by_arm["left"].fill(0.0)
         self.force_by_arm["right"].fill(0.0)
 
@@ -591,6 +619,7 @@ class ScenePhysicsPool:
 
         self._pending_wrenches.clear()
         self.active_contacts.clear()
+        self.last_pour = None
         self.force_by_arm["left"].fill(0.0)
         self.force_by_arm["right"].fill(0.0)
 
@@ -746,6 +775,9 @@ class ScenePhysicsPool:
                 tool_geoms,
                 dt,
             )
+
+        if self._active_dynamic:
+            self._resolve_prop_collisions(world)
 
         np.copyto(self._prev_hand_pos, hand_pos_mm)
         self._prev_valid = True
@@ -1076,11 +1108,14 @@ class ScenePhysicsPool:
             ent.vel_mm_s = min(ent.vel_mm_s, 0.0)
 
         if abs(new_pos - ent.pos_mm) > 1e-9:
+            step_mm = ent.axis * (new_pos - ent.pos_mm)
             ent.pos_mm = new_pos
             obj.opened = float(ent.pos_mm / ent.travel_mm)
             world.changed.add(ent.key)
             self._any_moved = True
             self._sync_entity_aabb(idx, ent, world)
+            if ent.kind == "drawer":
+                self._propagate_carried(ent.key, step_mm, world)
 
         if abs(ent.vel_mm_s) > 1e-3:
             self._active_dynamic.add(idx)
@@ -1167,12 +1202,15 @@ class ScenePhysicsPool:
                             np.min(np.linalg.norm(tips_mm[1:] - tips_mm[0], axis=1))
                         )
                         tcp_mm = d.site(self._tcp_sites[arm]).xpos * 1000.0
+                        tcp_rot = d.site(self._tcp_sites[arm]).xmat.reshape(3, 3)
                         ent.grasp_arm = arm
                         ent.grasp_offset_mm = cur_base - tcp_mm
                         ent.grasp_gap_mm = min_pinch_gap
                         ent.grasp_cmd_gap_mm = (
                             float(hand.gap_mm) if hand is not None else min_pinch_gap
                         )
+                        ent.grasp_up_local = tcp_rot.T @ np.array([0.0, 0.0, 1.0], dtype=np.float64)
+                        ent.carrier_key = None
                         ent.lin_vel_mm_s.fill(0.0)
                         break
 
@@ -1198,6 +1236,8 @@ class ScenePhysicsPool:
                 ent.grasp_offset_mm = None
                 ent.grasp_gap_mm = 0.0
                 ent.grasp_cmd_gap_mm = 0.0
+                ent.grasp_up_local = None
+                self._update_carrier(idx, ent, cur_base, world)
             else:
                 tcp_mm = d.site(self._tcp_sites[arm]).xpos * 1000.0
                 target_base = tcp_mm + ent.grasp_offset_mm
@@ -1211,6 +1251,10 @@ class ScenePhysicsPool:
                     world.changed.add(ent.key)
                     self._any_moved = True
                     self._sync_entity_aabb(idx, ent, world)
+                    if ent.sub_boxes is not None:
+                        self._propagate_carried(ent.key, step_vec, world)
+                if ent.has_liquid and obj.liquid > 1e-3 and ent.grasp_up_local is not None:
+                    self._step_liquid_pour(d, arm, ent, obj, target_base, world, dt)
                 # Apply held prop gravity load onto the grasping hand palm body.
                 self._apply_reaction(
                     d,
@@ -1221,8 +1265,10 @@ class ScenePhysicsPool:
                 self._active_dynamic.add(idx)
                 return
 
-        # Free surface sliding + gravity settling onto support height home[2].
-        support_z = float(ent.home_base_mm[2])
+        # Free surface sliding + gravity settling onto dynamic support (drawer/tray/bench).
+        if ent.carrier_key is not None or cur_base[2] > float(ent.home_base_mm[2]) + 2.0:
+            self._update_carrier(idx, ent, cur_base, world)
+        support_z = float(ent.support_z_mm)
         on_support = cur_base[2] <= support_z + 0.5
         weight_n = ent.mass_kg * GRAVITY_M_S2
         f_xy = total_f_obj[:2]
@@ -1273,6 +1319,7 @@ class ScenePhysicsPool:
         )
 
         if float(np.linalg.norm(new_base - cur_base)) > 1e-9:
+            step_vec = new_base - cur_base
             if obj.parent and not obj.detached:
                 obj.base = cur_base.copy()
                 obj.detached = True
@@ -1280,11 +1327,260 @@ class ScenePhysicsPool:
             world.changed.add(ent.key)
             self._any_moved = True
             self._sync_entity_aabb(idx, ent, world)
+            if ent.sub_boxes is not None:
+                self._propagate_carried(ent.key, step_vec, world)
+            self._update_carrier(idx, ent, new_base, world)
 
         if float(np.linalg.norm(ent.lin_vel_mm_s)) > 0.1 or new_z > support_z + 0.5:
             self._active_dynamic.add(idx)
         else:
             self._active_dynamic.discard(idx)
+
+    def _update_carrier(
+        self, idx: int, ent: SceneEntity, base_mm: np.ndarray, world
+    ) -> None:
+        """Detect dynamic containment inside an open drawer or support on a movable tray."""
+        if ent.sub_boxes is not None:
+            ent.carrier_key = None
+            ent.support_z_mm = float(ent.home_base_mm[2])
+            return
+        x, y, z = float(base_mm[0]), float(base_mm[1]), float(base_mm[2])
+        # 1. Check open drawers (dynamic containment).
+        for d_idx_val in self._drawer_indices:
+            d_idx = int(d_idx_val)
+            d_ent = self._entity_list[d_idx]
+            if d_ent.pos_mm < 25.0 and ent.carrier_key != d_ent.key:
+                continue
+            dmin = self._live_min[d_idx]
+            dmax = self._live_max[d_idx]
+            if (
+                dmin[0] + 10.0 <= x <= dmax[0] - 10.0
+                and dmin[1] + 10.0 <= y <= dmax[1] - 10.0
+                and dmin[2] - 25.0 <= z <= dmax[2] + 35.0
+            ):
+                ent.carrier_key = d_ent.key
+                ent.support_z_mm = float(dmin[2] + 12.0)
+                return
+
+        # 2. Check movable trays (skip static un-detached children already moved by VisualScene).
+        obj = world.objects[ent.key]
+        for t_idx_val in self._tray_indices:
+            t_idx = int(t_idx_val)
+            if t_idx == idx:
+                continue
+            t_ent = self._entity_list[t_idx]
+            if obj.parent == t_ent.key and not obj.detached:
+                continue
+            tmin = self._live_min[t_idx]
+            tmax = self._live_max[t_idx]
+            tray_floor = float(tmin[2] + 3.0)
+            if (
+                tmin[0] + 8.0 <= x <= tmax[0] - 8.0
+                and tmin[1] + 8.0 <= y <= tmax[1] - 8.0
+                and tray_floor - 15.0 <= z <= tray_floor + 45.0
+            ):
+                ent.carrier_key = t_ent.key
+                ent.support_z_mm = tray_floor
+                return
+
+        ent.carrier_key = None
+        ent.support_z_mm = float(ent.home_base_mm[2])
+
+    def _propagate_carried(self, carrier_key: str, delta_mm: np.ndarray, world) -> None:
+        """Move any movable prop resting inside/on carrier_key along with it."""
+        if float(np.linalg.norm(delta_mm)) <= 1e-9:
+            return
+        for m_idx_val in self._movable_indices:
+            m_idx = int(m_idx_val)
+            m_ent = self._entity_list[m_idx]
+            if m_ent.carrier_key != carrier_key or m_ent.grasp_arm is not None:
+                continue
+            m_obj = world.objects[m_ent.key]
+            if m_obj.damage:
+                continue
+            cur = world.position(m_ent.key)
+            if m_obj.parent and not m_obj.detached:
+                m_obj.base = cur.copy()
+                m_obj.detached = True
+            m_obj.base = cur + delta_mm
+            m_ent.support_z_mm += float(delta_mm[2])
+            world.changed.add(m_ent.key)
+            self._any_moved = True
+            self._sync_entity_aabb(m_idx, m_ent, world)
+
+    def _resolve_prop_collisions(self, world) -> None:
+        """Elastic-damped horizontal momentum transfer between active loose movables."""
+        active_movables = [
+            idx
+            for idx in self._active_dynamic
+            if self._entity_list[idx].kind == "movable"
+            and self._entity_list[idx].sub_boxes is None
+            and self._entity_list[idx].grasp_arm is None
+        ]
+        if not active_movables or self._movable_indices.size < 2:
+            return
+        lmin = self._live_min
+        lmax = self._live_max
+        m_ix = self._movable_indices
+        resolved_pairs: set[tuple[int, int]] = set()
+        restitution = 0.25
+
+        for i in active_movables:
+            ent_i = self._entity_list[i]
+            obj_i = world.objects[ent_i.key]
+            if obj_i.damage:
+                continue
+            if float(np.hypot(ent_i.lin_vel_mm_s[0], ent_i.lin_vel_mm_s[1])) < 8.0:
+                continue
+            bi_min = lmin[i]
+            bi_max = lmax[i]
+            overlap_mask = (
+                (lmax[m_ix, 0] > bi_min[0])
+                & (lmin[m_ix, 0] < bi_max[0])
+                & (lmax[m_ix, 1] > bi_min[1])
+                & (lmin[m_ix, 1] < bi_max[1])
+                & (lmax[m_ix, 2] > bi_min[2] + 4.0)
+                & (lmin[m_ix, 2] < bi_max[2] - 4.0)
+            )
+            hit_js = m_ix[np.flatnonzero(overlap_mask)]
+            for j_val in hit_js:
+                j = int(j_val)
+                if j == i:
+                    continue
+                pair = (i, j) if i < j else (j, i)
+                if pair in resolved_pairs:
+                    continue
+                resolved_pairs.add(pair)
+                ent_j = self._entity_list[j]
+                if ent_j.sub_boxes is not None or ent_j.grasp_arm is not None:
+                    continue
+                obj_j = world.objects[ent_j.key]
+                if obj_j.damage:
+                    continue
+
+                bj_min = lmin[j]
+                bj_max = lmax[j]
+                ox = min(float(bi_max[0]), float(bj_max[0])) - max(
+                    float(bi_min[0]), float(bj_min[0])
+                )
+                oy = min(float(bi_max[1]), float(bj_max[1])) - max(
+                    float(bi_min[1]), float(bj_min[1])
+                )
+                if ox <= 0.1 or oy <= 0.1:
+                    continue
+
+                ci = 0.5 * (bi_min + bi_max)
+                cj = 0.5 * (bj_min + bj_max)
+                # Use vessel diameter radii so narrow tall glassware never collides via wide base flanges.
+                r_sum = 0.52 * (max(ent_i.width_mm, 24.0) + max(ent_j.width_mm, 24.0))
+                d_xy = cj[:2] - ci[:2]
+                dist_xy = float(np.linalg.norm(d_xy))
+                if dist_xy >= r_sum:
+                    continue
+                if ox <= oy:
+                    sign = 1.0 if cj[0] >= ci[0] else -1.0
+                    normal = np.array([sign, 0.0], dtype=np.float64)
+                    pen = min(ox, r_sum - dist_xy)
+                else:
+                    sign = 1.0 if cj[1] >= ci[1] else -1.0
+                    normal = np.array([0.0, sign], dtype=np.float64)
+                    pen = min(oy, r_sum - dist_xy)
+
+                # Only resolve genuine approaching impacts (never shove stationary/separating neighbors).
+                v_rel_n = float(np.dot(ent_j.lin_vel_mm_s[:2] - ent_i.lin_vel_mm_s[:2], normal))
+                if v_rel_n >= -15.0:
+                    continue
+
+                inv_mi = 1.0 / max(ent_i.mass_kg, 0.05)
+                inv_mj = 1.0 / max(ent_j.mass_kg, 0.05)
+                inv_sum = inv_mi + inv_mj
+
+                # Positional separation along minimum XY overlap axis.
+                sep = pen + 0.25
+                shift_i = -normal * (sep * inv_mi / inv_sum)
+                shift_j = normal * (sep * inv_mj / inv_sum)
+
+                for idx_k, ent_k, obj_k, shift_xy in (
+                    (i, ent_i, obj_i, shift_i),
+                    (j, ent_j, obj_j, shift_j),
+                ):
+                    cur_k = world.position(ent_k.key)
+                    if obj_k.parent and not obj_k.detached:
+                        obj_k.base = cur_k.copy()
+                        obj_k.detached = True
+                    obj_k.base = np.array(
+                        [cur_k[0] + shift_xy[0], cur_k[1] + shift_xy[1], cur_k[2]],
+                        dtype=np.float64,
+                    )
+                    world.changed.add(ent_k.key)
+                    self._any_moved = True
+                    self._sync_entity_aabb(idx_k, ent_k, world)
+
+                # Impulse exchange (normal points from i toward j).
+                j_imp = -(1.0 + restitution) * v_rel_n / inv_sum
+                ent_i.lin_vel_mm_s[:2] -= (j_imp * inv_mi) * normal
+                ent_j.lin_vel_mm_s[:2] += (j_imp * inv_mj) * normal
+                self._active_dynamic.add(j)
+
+    def _step_liquid_pour(
+        self,
+        d,
+        arm: str,
+        ent: SceneEntity,
+        obj,
+        src_base: np.ndarray,
+        world,
+        dt: float,
+    ) -> None:
+        """Tilt-driven liquid draining and catching by any liquid vessel below."""
+        tcp_rot = d.site(self._tcp_sites[arm]).xmat.reshape(3, 3)
+        world_up = tcp_rot @ ent.grasp_up_local
+        cos_tilt = float(world_up[2])
+        thresh = math.cos(math.radians(50.0))
+        if cos_tilt >= thresh:
+            return
+        pour_rate = float(np.clip(0.55 * (thresh - cos_tilt) / 0.65, 0.12, 0.85))
+        dv = min(float(obj.liquid), pour_rate * dt)
+        if dv <= 1e-6:
+            return
+        obj.liquid = max(0.0, float(obj.liquid) - dv)
+        world.changed.add(ent.key)
+        self._any_moved = True
+
+        # Find nearest liquid-bearing receiver directly beneath the tilted vessel.
+        best_recv = None
+        best_dist = 95.0
+        for r_idx_val in self._liquid_indices:
+            r_idx = int(r_idx_val)
+            r_ent = self._entity_list[r_idx]
+            if r_ent.key == ent.key:
+                continue
+            r_obj = world.objects[r_ent.key]
+            if r_obj.damage or r_obj.liquid >= 0.999:
+                continue
+            r_base = world.position(r_ent.key)
+            if r_base[2] >= src_base[2] - 10.0:
+                continue
+            xy_dist = float(np.linalg.norm(r_base[:2] - src_base[:2]))
+            if xy_dist < best_dist:
+                best_dist = xy_dist
+                best_recv = (r_ent, r_obj)
+
+        recv_key = None
+        recv_liq = None
+        if best_recv is not None:
+            r_ent, r_obj = best_recv
+            r_obj.liquid = min(1.0, float(r_obj.liquid) + dv)
+            world.changed.add(r_ent.key)
+            recv_key = r_ent.key
+            recv_liq = round(float(r_obj.liquid), 3)
+
+        self.last_pour = {
+            "source": ent.key,
+            "target": recv_key,
+            "source_liquid": round(float(obj.liquid), 3),
+            "target_liquid": recv_liq,
+        }
 
     def describe_nearby(
         self, cell, radius_mm: float = 1600.0, limit: int = 18
@@ -1399,6 +1695,10 @@ class ScenePhysicsPool:
                 disp = float(np.linalg.norm(world.position(ent.key) - ent.home_base_mm))
                 row["travel_mm"] = 0.0
                 row["opened"] = 0.0
+                if ent.carrier_key:
+                    row["carrier"] = ent.carrier_key
+                if ent.has_liquid:
+                    row["liquid"] = round(float(obj.liquid), 3)
                 row["state"] = (
                     f"grasped({ent.grasp_arm})"
                     if ent.grasp_arm
