@@ -114,6 +114,8 @@ jobs:
           python arm_lab/test_live_primitives.py
           python arm_lab/test_physical_scenarios.py
           python arm_lab/test_sim_vision.py
+          python arm_lab/test_skill_policy.py
+          python arm_lab/test_shadow_backend.py
       - name: Exercise native graphics context
         if: runner.os == 'macOS'
         working-directory: arm_lab

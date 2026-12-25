@@ -82,3 +82,14 @@ M3 缓存静态目录与魔方色块，动态状态按最新采样更新。常�
 ## M6 因果物理与 50 场景反事实评测
 
 详见 [PHYSICS.md](PHYSICS.md)。运行 `python arm_lab/test_physical_scenarios.py`（50 组随机化正例 + 50 组配对反例，要求 50/50 通过、0/50 误触发，且关闭抽屉不泄露内部遮挡物）与 `python arm_lab/test_live_primitives.py`（验证编译后的 `myskydive` 11/13/19/21 工具协商与实时原语中断）。500 Hz 原生核差分检验命令为 `python arm_lab/test_control_fast.py`。
+
+## M7 纯视觉 `SIM_VISION` 与三维长期记忆
+
+- [perception_mode.py](perception_mode.py)、[vision_perception.py](vision_perception.py)、[world_model.py](world_model.py)、[memory_store.py](memory_store.py) 与 [active_search.py](active_search.py) 实现不依赖真值坐标的纯第一视角 RGB-D 定位、遮挡持久性、SQLite 跨会话长期记忆与主动转头搜索。
+- 离线验收运行 `python arm_lab/test_sim_vision.py`（毒化真值目录 +500 mm 零影响、关闭抽屉遮挡持久性 + SQLite 跨会话召回抽屉内移位记号笔并纯视觉五指抓取、以及重排桌面物体主动搜索抓取）。
+
+## M8 可插拔学习策略与只读 `ShadowBackend`
+
+- [skill_policy.py](skill_policy.py)、[demo_recorder.py](demo_recorder.py) 与 [policy_eval.py](policy_eval.py) 提供统一 `SkillPolicy` 动作块协议、超时/越界自动回退安全 `hold`、同步多模态示教采集（`.npz` + manifest）与域随机化批量评测闭环。
+- [shadow_backend.py](shadow_backend.py) 实现严格只读的数字孪生镜像与虚实残差量化（强制 `RobotIO.allow_write=False`，拒绝一切写入调用）。
+- 离线验收运行 `python arm_lab/test_skill_policy.py` 与 `python arm_lab/test_shadow_backend.py`。
