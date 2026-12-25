@@ -447,6 +447,12 @@ class LiveContext:
                 if side not in ("left", "right"):
                     raise ValueError("手臂无效")
                 if args.get("posture"):
+                    held_item = f.grasp.object_id or f.robot.get("held")
+                    held_side = f.robot.get("grasp_arm") or ("right" if held_item else None)
+                    if held_item and side == held_side:
+                        raise ValueError(
+                            f"当前{side}手正稳定持有{held_item}；旋转请用 move(yaw=...)，换手请用 handoff，放下请用 manipulate"
+                        )
                     act = {"op": "hand_posture", "arm": side, "posture": args["posture"]}
                     if "strength" in args:
                         act["strength"] = args["strength"]

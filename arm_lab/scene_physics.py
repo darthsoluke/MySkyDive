@@ -580,6 +580,7 @@ class ScenePhysicsPool:
         self._prev_valid = False
         self._last_time = -1.0
         self._any_moved = False
+        self._last_world_carried: str | None = None
         self.active_contacts.clear()
         self.last_pour = None
         self.force_by_arm["left"].fill(0.0)
@@ -618,6 +619,27 @@ class ScenePhysicsPool:
             self.clear_wrenches(d)
 
         self._pending_wrenches.clear()
+        carried_now = getattr(world, "carried", None)
+        if self._last_world_carried and self._last_world_carried != carried_now:
+            prev_idx = self._key_to_idx.get(self._last_world_carried)
+            if prev_idx is not None:
+                prev_ent = self._entity_list[prev_idx]
+                prev_ent.grasp_arm = None
+                prev_ent.lin_vel_mm_s.fill(0.0)
+                self._sync_entity_aabb(prev_idx, prev_ent, world)
+                self._update_carrier(
+                    prev_idx, prev_ent, world.position(prev_ent.key), world
+                )
+        if carried_now:
+            c_idx = self._key_to_idx.get(carried_now)
+            if c_idx is not None:
+                c_ent = self._entity_list[c_idx]
+                c_ent.grasp_arm = None
+                c_ent.grasp_offset_mm = None
+                c_ent.lin_vel_mm_s.fill(0.0)
+                self._sync_entity_aabb(c_idx, c_ent, world)
+                self._active_dynamic.discard(c_idx)
+        self._last_world_carried = carried_now
         self.active_contacts.clear()
         self.last_pour = None
         self.force_by_arm["left"].fill(0.0)
@@ -882,8 +904,22 @@ class ScenePhysicsPool:
 
         pending_by_arm: dict[str, list[tuple]] = {"left": [], "right": []}
         sub_offset = bmin - ent.home_min_mm if ent.sub_boxes else None
+        is_world_carried = getattr(world, "carried", None) == ent.key
+        active_act = getattr(cell, "action", None) or {}
+        active_obj = active_act.get("object") if isinstance(active_act, dict) else None
+        picking_child_from_tray = (
+            ent.sub_boxes is not None
+            and isinstance(active_obj, str)
+            and active_obj in world.objects
+            and world.objects[active_obj].parent == ent.key
+            and active_act.get("op") in ("pick", "transfer", "place", "return")
+        )
 
         for arm, finger, body_id, p_eff, r_mm, is_palm, rot, aabb_h, v_geom in geom_items:
+            if is_world_carried and arm == "right" and finger != "tool":
+                continue
+            if picking_child_from_tray and arm == "right":
+                continue
             if ent.sub_boxes:
                 pen_aabb = -1.0
                 n_in = np.zeros(3, dtype=np.float64)
@@ -1185,6 +1221,15 @@ class ScenePhysicsPool:
     ) -> None:
         d = cell.d
         cur_base = world.position(ent.key)
+
+        # If currently carried by LabWorld.bind (room_pick), do not fight with gravity or self-contacts.
+        if getattr(world, "carried", None) == ent.key:
+            ent.grasp_arm = None
+            ent.grasp_offset_mm = None
+            ent.lin_vel_mm_s.fill(0.0)
+            self._sync_entity_aabb(idx, ent, world)
+            self._active_dynamic.discard(idx)
+            return
 
         # Check opposing-finger pinch capture on either hand.
         if ent.grasp_arm is None and has_contact:

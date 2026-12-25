@@ -82,6 +82,13 @@ class Coordinator:
     def live_primitive(self, frame, action, live_id, *, preempt=False):
         if frame.execution.paused:
             raise ValueError("请先暂停当前动作并重新观察")
+        if preempt and frame.robot.get("arm_channels"):
+            for side in list(frame.robot.get("arm_channels") or ()):
+                try:
+                    self.backend.steer({"op": "cancel", "arm": side})
+                except ValueError:
+                    pass
+            frame = self.backend.latest()
         if frame.robot["busy"]:
             if not preempt:
                 raise ValueError("请先暂停当前动作并重新观察")

@@ -235,7 +235,8 @@ class GraspController:
             return
         if t.key != c.held or not t.opposed:
             c._lost += 1
-            if c._lost >= 5:
+            loss_ticks = 14 if (t.key == c.held and float(t.force.sum()) > 0.15) else 5
+            if c._lost >= loss_ticks:
                 key, c.held = c.held, None
                 self.enter("Lost")
                 c.emit("grasp_lost", object=key)

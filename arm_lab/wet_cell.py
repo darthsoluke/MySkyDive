@@ -790,10 +790,10 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
         body = self.bodies[key]
         p = self.position(key)
         return (
-            abs(p[2] - ITEMS[key].height / 2) < 1
-            and np.linalg.norm(p[:2] - xy) < 8
-            and body.xmat[8] > 0.995
-            and np.linalg.norm(body.cvel[3:]) < 0.006
+            abs(p[2] - ITEMS[key].height / 2) < 1.5
+            and np.linalg.norm(p[:2] - xy) < 15.0
+            and body.xmat[8] > 0.992
+            and np.linalg.norm(body.cvel[3:]) < 0.008
         )
 
     def _place(self, key, target, custom=None):
@@ -844,9 +844,9 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             # A leaning vessel settles onto its bottom edge. Centre the load
             # before unloading, keeping the actual fingertip contacts.
             delta = destination - self.position(key)[:2]
-            if 1.0 < np.linalg.norm(delta) < 8.0:
+            if 1.0 < np.linalg.norm(delta) < 22.0:
                 xy = xy + delta
-                yield {**move(*xy, z), "duration": 0.25}
+                yield {**move(*xy, z), "duration": 0.30}
         yield {"op": "open"}
         self.status = "撤离夹爪"
         yield move(*xy, max(z, CLEAR))
@@ -869,8 +869,11 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
         return load
 
     def _beam_path(self, key):
-        # Opposed rays locate the front and rear interfaces of the sample.
-        center = (STATIONS["station_c"] + [0, 0, 26]) * 0.001
+        # Opposed rays locate the front and rear interfaces of the sample across the 30 mm slot detector.
+        pos_y = float(self.position(key)[1])
+        station_c = STATIONS["station_c"]
+        beam_y = pos_y if abs(pos_y - float(station_c[1])) < 15.0 else float(station_c[1])
+        center = np.array([float(station_c[0]), beam_y, 26.0]) * 0.001
         hit = np.empty(1, dtype=np.int32)
         distance = 0.100
         for direction in (1.0, -1.0):

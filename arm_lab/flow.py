@@ -45,6 +45,11 @@ OP = {
     "insert": "柔顺放入",
     "support": "单手扶持",
     "tool_use": "工具操作",
+    "hand_posture": "切换手型",
+    "dual_reach": "双臂同达",
+    "bimanual_move": "双手协同",
+    "locomote": "全身移动",
+    "manipulate": "直接操作",
 }
 
 
@@ -99,7 +104,7 @@ class Flow(QWidget):
         self.ranges = []
         for step in plan:
             op = step["op"]
-            end = "放到 " + step["target"][-1].upper() if op == "transfer" else OP[op]
+            end = "放到 " + step["target"][-1].upper() if op == "transfer" else OP.get(op, op)
             if op == "interact":
                 from lab_world import VERBS
 

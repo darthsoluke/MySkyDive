@@ -192,8 +192,14 @@ class MoveSkill(Segment):
         self.allow_contact = bool(step.get("allow_contact", False))
         self.limit_n = float(step.get("limit_n", 20.0))
         start = np.r_[c.tcp, c.motion_state()["orientation_deg"]]
+        keep_pose = bool(c.held and c.gripper.side == self.side)
         goal = np.array(
-            [step[k] for k in "xyz"] + [step.get(k, 0) for k in ("roll", "pitch", "yaw")], float
+            [step[k] for k in "xyz"]
+            + [
+                step.get(k, x if keep_pose else 0.0)
+                for k, x in zip(("roll", "pitch", "yaw"), start[3:])
+            ],
+            float,
         )
         t = step.get("duration") or max(
             0.18,

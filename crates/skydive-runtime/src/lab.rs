@@ -62,7 +62,7 @@ const STREAM_POLICY: &str = r#"你是 MSD 智元 G1 的 SkyDive 实时视觉-运
 · 快捷/台面操作：pick(object,arm?,strategy?)、transfer(object,target)、place(object,x,y,z?)、return(object)、weigh(object)、optical(object)、throw(object)、drop(object)、handoff(object,from,to)、fold(object,part?)、unfold(object)、inspect(object)
 · 底盘与躯干：navigate(object)、drive(forward?,right?,turn?) 或 drive(x?,y?,yaw?)、body(lift?,waist?,head_yaw?,head_pitch?)、home()
 · 真物理接触原语：slide(object,action=open|close,distance_mm?)、rotate(object,angle_deg?)、insert(object,target)、support(object,arm=left,action=hold|release)、tool_use(object,target)、approach_contact(object?,arm?,direction?,limit_n?)、compliant_move(object?,arm?,direction?,distance_mm?,mobile_follow?,limit_n?)、apply_wrench(object?,arm?,direction?,force_n?,limit_n?)
-规则：1) 同一轮可连发左手 reach + 右手 reach + hand_posture 实现真双手并发；2) 机器人 busy=true 且正在正确朝目标移动时，无需重复下发同一条重型动作，直接输出 {"op":"continue","message":"正在执行"} 或仅发微调；3) 严禁对抽屉/柜门/旋钮用 interact 隔空开合，必须用真物理接触；开 dry_bench_4_top 后须先 inspect 再取内部物品；4) 持物期间旋转用 move(yaw=...)，勿切换持物手模式；5) 只用 objects 中的真实 id，未观察到实际位移/接触不得报 done。"#;
+规则：1) 同一轮可连发左手 reach + 右手 reach + hand_posture 实现真双手并发；2) 若 state.busy=true 且 state.active_action 已在朝当前目标推进（查看 state.progress），严禁重复下发相同动作，直接输出 {"op":"continue","message":"正在执行"}；若 state.held 已是目标物，严禁重复发 pick 或 close；3) 严禁对抽屉/柜门/旋钮用 interact 隔空开合，必须用真物理接触；开 dry_bench_4_top 后须先 inspect 再取内部物品；4) 持物期间旋转用 move(yaw=...)，勿对持物手发 hand/hand_posture；5) 只用 objects 中的真实 id，未观察到实际位移/读数不得报 done。"#;
 
 const VENDORS: [ProviderVendor; 4] = [
     ProviderVendor::DeepSeek,

@@ -83,14 +83,91 @@ class RoomTasks(Mobility):
         if obj.damage:
             raise ValueError("该物体已损坏，可先修复")
         self.workspace(False)
-        point = world.target(key)
+        point = world.target(key).copy()
+        base_xy = world.position(key)[:2]
+        neighbors = [
+            world.position(other)[:2] - base_xy
+            for other, o2 in world.objects.items()
+            if other != key
+            and not o2.damage
+            and other in self.scene.props
+            and 15.0 < float(np.linalg.norm(world.position(other)[:2] - base_xy)) < 85.0
+        ]
+        if neighbors and obj.height >= 55.0:
+            # Top-cap rim grasp + slight open-air offset so fingertip spheres clear adjacent caps cleanly.
+            point[2] = float(world.position(key)[2] + obj.height + 11.0)
+            repel = np.zeros(2, dtype=float)
+            for nb in neighbors:
+                d_nb = max(float(np.linalg.norm(nb)), 1.0)
+                repel -= nb / (d_nb * d_nb)
+            repel_norm = float(np.linalg.norm(repel))
+            if repel_norm > 1e-8:
+                point[:2] = base_xy + (repel / repel_norm) * min(10.0, obj.width * 0.28)
         yield from self.approach(point)
         self.status = "对准" + self.scene.objects[key]["name"]
-        if self.jaw != OPEN:
-            yield {"op": "open"}
-        top = point + [0, 0, 120]
-        yield {**goto(top), **self.approach_angles}
-        yield {**goto(point), **self.approach_angles}
+        pick_angles = dict(self.approach_angles)
+        if not pick_angles and neighbors:
+            best_yaw = 0.0
+            best_score = -1e9
+            for cand_yaw in (0.0, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0):
+                try:
+                    from free_motion import NEUTRAL, WORLD, _orientation
+
+                    tool = (
+                        WORLD
+                        @ self.shoulder_rotation.T
+                        @ _orientation((0.0, 0.0, cand_yaw))
+                        @ NEUTRAL
+                    )
+                    self._solve(point + [0, 0, 145], tool)
+                    self._solve(point, tool)
+                except ValueError:
+                    continue
+                rad = np.radians(cand_yaw - self.body_axes[2])
+                thumb_dir = np.array([np.cos(rad), np.sin(rad)])
+                palm_span = np.array([-np.sin(rad), np.cos(rad)])
+                score = min(
+                    float(np.linalg.norm(world.position(other)[:2] - point[:2]))
+                    - 0.45 * abs(float(np.dot(nb, thumb_dir)))
+                    - 0.40 * abs(float(np.dot(nb, palm_span)))
+                    for nb, other in (
+                        (world.position(o_k)[:2] - point[:2], o_k)
+                        for o_k, o2 in world.objects.items()
+                        if o_k != key
+                        and not o2.damage
+                        and o_k in self.scene.props
+                        and 15.0 < float(np.linalg.norm(world.position(o_k)[:2] - base_xy)) < 85.0
+                    )
+                )
+                if score > best_score + 1e-6:
+                    best_score = score
+                    best_yaw = cand_yaw
+            if abs(best_yaw) > 1e-3:
+                pick_angles = {"yaw": best_yaw}
+        pre_gap = float(
+            np.clip(
+                obj.width + (4.0 if (neighbors and obj.width <= 42.0) else (10.0 if obj.width <= 42.0 else 18.0)),
+                24.0,
+                72.0,
+            )
+        )
+        if abs(self.gap - pre_gap) > 2.0:
+            yield {"op": "grip", "gap": pre_gap}
+        top = point + [0, 0, 145]
+        if self.tcp[2] < top[2] - 10.0:
+            # Elevate vertically before sweeping horizontally across benchtop glassware/racks.
+            try:
+                from free_motion import NEUTRAL, WORLD
+
+                self._solve(
+                    np.array([self.tcp[0], self.tcp[1], top[2]]),
+                    WORLD @ self.d.site("tcp").xmat.reshape(3, 3),
+                )
+                yield goto([self.tcp[0], self.tcp[1], top[2]])
+            except ValueError:
+                pass
+        yield {**goto(top), **pick_angles}
+        yield {**goto(point), **pick_angles}
         self.status = "夹取" + self.scene.objects[key]["name"]
         gap = float(np.clip(obj.width * 0.72, 10, 65))
         yield {"op": "grip", "gap": gap}
@@ -99,7 +176,7 @@ class RoomTasks(Mobility):
             raise ValueError(f"夹爪与抓取点相距 {error:.0f} mm，请调整姿态")
         world.bind(key, self.tcp)
         self.status = "抬升" + self.scene.objects[key]["name"]
-        yield {**goto(top), **self.approach_angles}
+        yield {**goto(top), **pick_angles}
 
     def room_place(self, key, destination):
         yield from self.room_pick(key)

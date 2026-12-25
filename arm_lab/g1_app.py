@@ -151,6 +151,7 @@ class Lab(QMainWindow):
         self.results_seen = 0
         self.live = None
         self._pending_live_text = None
+        self._live_run = None
         self.build_ui()
         self.coordinator = Coordinator(
             self.cell, self.planner, self.trace.add, self.tracks.set_plan
@@ -387,6 +388,33 @@ class Lab(QMainWindow):
                 self.cell.steer(live.context.envelope(self.cell.latest(), {"op": "hold"}))
             self.live_correction(self.coordinator.live_correction())
 
+    def _flush_live_run(self):
+        run, self._live_run = self._live_run, None
+        if not run or not run["plan"]:
+            return
+        started = run.pop("started_monotonic", time.monotonic())
+        run.update(
+            elapsed_ms=round((time.monotonic() - started) * 1000),
+            final=self.cell.objects(),
+            state=self.cell.state(),
+            error=self.cell.error,
+        )
+        try:
+            folder = (
+                Path(
+                    QStandardPaths.writableLocation(
+                        QStandardPaths.StandardLocation.AppLocalDataLocation
+                    )
+                )
+                / "runs"
+            )
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{time.time_ns()}.json").write_text(
+                json.dumps(run, ensure_ascii=False, indent=2), encoding="utf8"
+            )
+        except OSError:
+            pass
+
     def close_live(self):
         self._pending_live_text = None
         live, self.live = self.live, None
@@ -396,6 +424,7 @@ class Lab(QMainWindow):
                 self.detach_live(live)
             finally:
                 live.close()
+        self._flush_live_run()
         self.voice.setChecked(False)
         self.tracks.set_live("")
 
@@ -416,6 +445,18 @@ class Lab(QMainWindow):
             self.status("无法启动实时服务", True)
             return
         self.voice.setChecked(True)
+        self._live_run = {
+            "mode": "voice_live",
+            "provider": "openai" if self.live.model == "gpt-realtime-2.1" else "gemini",
+            "model": self.live.model,
+            "model_ms": 0,
+            "manual": None,
+            "started_monotonic": time.monotonic(),
+            "start_reading": len(self.cell.results),
+            "plan": [],
+            "events": [],
+            "initial": self.cell.objects(),
+        }
         self.live.event.connect(self.live_event)
         self.live.start()
         self.tracks.set_live("连接中")
@@ -490,6 +531,10 @@ class Lab(QMainWindow):
                 return
             try:
                 result = ctx.dispatch(msg, live.sensor.observation if live.sensor else None)
+                if self._live_run is not None:
+                    self._live_run["plan"].append(
+                        {"op": msg["name"], **(msg.get("arguments") or {})}
+                    )
                 if msg["name"] == "request_plan":
                     self.trace.add("深度规划", result.get("text", ""))
                 else:
@@ -1004,6 +1049,9 @@ class Lab(QMainWindow):
             if event.kind in ("release_denied", "tracking_lost"):
                 self.trace.add("拒绝", event.detail.get("reason", "目标丢失，制动并重新观察"))
             self.coordinator.on_execution_event(event)
+            self.skydive_ctrl.on_execution_event(event)
+            if self._live_run is not None:
+                self._live_run["events"].append(asdict(event))
             if self.run is not None:
                 row = asdict(event)
                 self.run["events"].append(row)

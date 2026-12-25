@@ -256,18 +256,37 @@ class Mobility:
         route = yield from self.solve_motion(floor.route, destination)
         if route is None:
             raise ValueError("目标点被占用或通道不通，底盘未移动。靠近物体请用“驶向这里”。")
+        travel_dist = float(np.linalg.norm(route[-1] - (BASE + self.body_axes[:2])))
+        restore_lift = None
+        if (
+            travel_dist > 180.0
+            and self.support is None
+            and not self.skills.channels
+            and self.body_axes[3] < 415.0
+        ):
+            restore_lift = float(self.body_axes[3])
+            self.status = "抬臂避让台面"
+            yield {"op": "body", "waist": 0.0, "lift": 415.0}
         yield from self._travel(route)
         if self.skills.redirected:
             return
         if abs(heading - yaw) > 1.0e-6:
             self.status = "底盘转向"
             yield {"op": "body", "yaw": float(heading)}
+        if restore_lift is not None and abs(restore_lift - self.body_axes[3]) > 0.01:
+            yield {"op": "body", "lift": restore_lift}
 
     def _dock(self, path, yaw, lift, waist):
-        if np.linalg.norm(path[-1] - BASE - self.body_axes[:2]) > 1:
-            if self.body_axes[3] < 300 or self.body_axes[4] != 0:
+        travel_dist = float(np.linalg.norm(path[-1] - BASE - self.body_axes[:2]))
+        if travel_dist > 1:
+            transit_lift = 415.0 if (travel_dist > 180.0 and self.support is None and not self.skills.channels) else 300.0
+            if self.body_axes[3] < transit_lift or self.body_axes[4] != 0:
                 self.status = "收起躯干"
-                yield {"op": "body", "waist": 0.0, "lift": float(max(300, self.body_axes[3]))}
+                yield {
+                    "op": "body",
+                    "waist": 0.0,
+                    "lift": float(max(transit_lift, self.body_axes[3])),
+                }
             yield from self._travel(path)
             if self.skills.redirected:
                 return

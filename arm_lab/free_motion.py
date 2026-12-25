@@ -90,14 +90,15 @@ class FreeMotion:
                 return
             tool = WORLD @ self.shoulder_rotation.T @ _orientation(angles) @ NEUTRAL
             if (
-                (self.held or self.gripper.phase == "Release" and self.gripper.strategy)
-                and not any(angles)
-                and self._task in ("transfer", "place", "weigh", "optical", "return")
-            ):
+                self.held
+                or (self.gripper.phase == "Release" and self.gripper.strategy)
+            ) and not any(angles):
                 self._vertical = True
                 self.p = self.tcp.copy()
                 tool = WORLD @ self.d.site("tcp").xmat.reshape(3, 3)
             q = self._solve(target, tool)
+            cur_tool = WORLD @ self.d.site("tcp").xmat.reshape(3, 3)
+            same_tool = bool(np.allclose(cur_tool, tool, atol=0.06))
             vertical = not any(angles)
             length = np.linalg.norm(target - self.p)
             # A straight wrist path cannot pass through the inner reach sphere.
@@ -105,10 +106,14 @@ class FreeMotion:
             a = self._wrist(self.p, tool) - WRIST_ORIGIN
             offset = self._wrist(target, tool) - WRIST_ORIGIN - a
             closest = np.clip(-a @ offset / max(offset @ offset, 1.0e-12), 0, 1)
-            linear = vertical and self._vertical and np.linalg.norm(a + closest * offset) > 107.5
+            linear = (
+                ((vertical and self._vertical) or same_tool)
+                and np.linalg.norm(a + closest * offset) > 107.5
+            )
             if not duration:
-                speed, accel = (620.0, 3100.0) if self.held else (940.0, 4700.0)
-                duration = max(0.17, 1.875 * length / speed, sqrt(5.78 * length / accel))
+                speed, accel = (460.0, 1850.0) if self.held else (940.0, 4700.0)
+                min_dur = 0.28 if self.held else 0.17
+                duration = max(min_dur, 1.875 * length / speed, sqrt(5.78 * length / accel))
                 if not linear:
                     duration = max(duration, np.max(abs(q - self.d.ctrl[self.right.ctrl])) / 1.6)
             if linear:
@@ -155,6 +160,17 @@ class FreeMotion:
 
     def _line(self, target, tool, duration):
         start = self.p.copy()
+        q0 = self._solve(start, tool)
+        cur_ctrl = self.d.ctrl[self.right.ctrl].copy()
+        branch_diff = float(np.max(np.abs(q0 - cur_ctrl)))
+        if branch_diff > 0.025:
+            # Smoothly align redundant elbow null-space branch (e.g. after WBC / multi-turn MoveSkill)
+            # at stationary TCP before translating so d.ctrl never steps discontinuously.
+            blend_dur = max(0.26, branch_diff / 1.4)
+            for b in self._phases(blend_dur):
+                self.d.ctrl[self.right.ctrl] = cur_ctrl + (q0 - cur_ctrl) * _smooth(b)
+                yield
+            start = self.p = self.tcp.copy()
         u = 0.0
         while u < 1:
             u = min(1.0, u + self.m.opt.timestep * self.gripper.speed / duration)
