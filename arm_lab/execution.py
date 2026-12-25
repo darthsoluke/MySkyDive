@@ -246,7 +246,7 @@ class Execution:
                 action = {"arm": self.gripper.side, **action}
                 self.action = action.copy()
             for side in self.skills.channels:
-                if side + "_arm" in resources(action):
+                if side + "_arm" in self.skills.locks(action):
                     raise ValueError("请先取消该侧的在线手臂目标")
             if self.skills.base and "base" in resources(action):
                 raise ValueError("底盘通道忙")
@@ -264,7 +264,8 @@ class Execution:
             yield from self._single([action])
             if self.pending_halt:
                 return
-            self.skills.arbiter.release(self.skills.group(action))
+            if action["op"] != "support" or self.support is None:
+                self.skills.arbiter.release(self.skills.group(action))
             if self.held or self.world.carried or self.shirt.attached:
                 self.skills.admit(
                     self.skills.envelope(
@@ -299,6 +300,7 @@ class Execution:
             if gen is not None:
                 gen.close()
         self.active = self._plan = self.measuring = None
+        self.support = None
         self.skills.arbiter.revoke_all()
         for side, region in tuple(self.collision.allowed.items()):
             if region.permission is not None:
@@ -466,7 +468,14 @@ class Execution:
     def forecast_motion(self, step):
         """Only the last deterministic segment of a single action can issue a forecast."""
         self.expected = None
-        if self.handoff or self.skills.channels or self.skills.base or "arm" in step:
+        if (
+            self.primitive.running
+            or self.support is not None
+            or self.handoff
+            or self.skills.channels
+            or self.skills.base
+            or "arm" in step
+        ):
             return
         if not self.single or self.fabric or self.dex.mode or self.world.moving or self.measuring:
             return

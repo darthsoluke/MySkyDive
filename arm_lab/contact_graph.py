@@ -142,6 +142,29 @@ class ContactGraph:
             elif self.owners[g] == b and self.owners[h] == a:
                 yield h, g
 
+    def support_z(self, base, key, part=None):
+        """Signed support without computing unused moments for every snapshot."""
+        total = 0.0
+        for g, h in self._links(base, key):
+            if part is not None and self.names[g] != part:
+                continue
+            code = min(g, h) * self.width + max(g, h)
+            for i in np.flatnonzero(self._current == code):
+                pt = self.d.contact[i]
+                mj.mj_contactForce(self.m, self.d, i, self._wrench)
+                sign = 1 if pt.geom[1] == h else -1
+                total += sign * float(self._wrench[:3] @ pt.frame[2::3])
+        return total
+
+    def hand_links(self, key, side):
+        prefix = side + "_"
+        for code in self._birth:
+            a, b = divmod(code, self.width)
+            if self.owners[b] == key and self.owners[a].startswith(prefix):
+                yield a, b
+            elif self.owners[a] == key and self.owners[b].startswith(prefix):
+                yield b, a
+
     def between(self, a, b):
         """Edges oriented from entity a to entity b; forces act on b."""
         return tuple(self._edge(g, h) for g, h in self._links(a, b))

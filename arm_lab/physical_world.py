@@ -50,7 +50,16 @@ class PhysicalWorld:
                 "role": "movable" if entities[k].kind == "free" else "fixture",
                 "physical": True,
                 "kind": entities[k].kind,
-                "actions": ["navigate"],
+                "actions": ["navigate", "pick", "place", "insert"]
+                if entities[k].kind == "free"
+                else [
+                    "navigate",
+                    "slide"
+                    if k in ("dry_bench_4_top", "trolley")
+                    else "apply_wrench"
+                    if k == "button"
+                    else "rotate",
+                ],
                 "held": False,
                 "state": "就绪",
                 "description": entities[k].name,
@@ -61,18 +70,25 @@ class PhysicalWorld:
     def position(self, key):
         return self.d.xpos[self.entities[key].body_ids[0]] * 1000
 
-    def catalog(self, mechanisms):
+    def catalog(self, mechanisms, held=None):
         xyz = (self.d.xpos[self.primary] * 1000).round(2)
         for key, point in zip(STATION, xyz.tolist()):
             previous = self.rows.get(key)
             state = mechanisms.get(key)
-            if previous and point == previous["position_mm"] and previous.get("mechanism") == state:
+            if (
+                previous
+                and previous["held"] == (key == held)
+                and point == previous["position_mm"]
+                and previous.get("mechanism") == state
+            ):
                 continue
-            row = self.rows[key] = dict(self.static[key], position_mm=point)
+            row = self.rows[key] = dict(self.static[key], position_mm=point, held=key == held)
             if state is None:
                 continue
             row["mechanism"] = state
-            if "angle_deg" in state:
+            if "position_mm" not in state and "angle_deg" not in state:
+                row["state"] = "、".join(state["contents"]) or "空"
+            elif "angle_deg" in state:
                 row["state"] = f"{state['angle_deg']:.1f}°"
             elif "power" in state:
                 row["state"] = "开启" if state["power"] else "关闭"

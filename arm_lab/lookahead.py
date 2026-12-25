@@ -54,7 +54,8 @@ class Lookahead:
         target = e.expected
         op = (e.active_action or {}).get("op")
         if (
-            bool(snapshot.robot.get("arm_channels"))
+            snapshot.robot.get("support")
+            or bool(snapshot.robot.get("arm_channels"))
             or op not in PREDICTABLE
             or not target
             or e.state != State.EXECUTING

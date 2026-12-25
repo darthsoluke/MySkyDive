@@ -5,5 +5,17 @@
     "power":{"gap":17,"outer":14,"inward":5,"thumb":38,"opposition":0,"middle":0,"reserve":0.06,"limit_n":23},
     "tripod":{"gap":18,"outer":3,"inward":7,"thumb":20,"opposition":0,"middle":1,"reserve":0.48,"limit_n":19},
     "precision":{"gap":16,"outer":0,"inward":4,"thumb":26,"opposition":1,"middle":0,"reserve":0.12,"limit_n":14}
+  },
+  "dry":{
+    "vial":[14, 30, -90],
+    "mass":[18, 23, -90],
+    "cup":[25, 36, -90],
+    "dish":[31, 12, -90],
+    "cylinder":[15, 45, -90],
+    "marker":[6, 16, 0],
+    "rod":[5, 16, 0],
+    "cap":[14, 15, 0],
+    "fork":[4, 16, 0],
+    "mass_12":[18, 23, 0]
   }
 }

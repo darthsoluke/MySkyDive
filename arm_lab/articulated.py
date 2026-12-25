@@ -80,6 +80,14 @@ class Articulated:
             bounds.append((float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1])))
         return bounds
 
+    def observe(self, c):
+        from mechanism_observer import inventory
+
+        state = self.state().copy()
+        for key, items in inventory(c).items():
+            state[key] = dict(state.get(key, {}), contents=items)
+        return state
+
     def state(self):
         x, angle, y = self._positions()
         key = (

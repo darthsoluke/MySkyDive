@@ -506,6 +506,7 @@ class SkillRuntime:
         if arm_group(a):
             return arm_group(a)
         return {
+            "support": "support",
             "gaze": "head",
             "external_target": "tray",
             "maintain_grasp": "grasp",
@@ -513,6 +514,21 @@ class SkillRuntime:
         }.get(a["op"], "motion")
 
     def locks(self, a):
+        from primitives import handles
+
+        if handles(self.c, a) and a["op"] not in (
+            "support",
+            "place",
+            "insert",
+            "return",
+            "tool_use",
+            "inspect",
+        ):
+            # A change of station stows both arms. During a support lease
+            # the base stays put and only the free hand may be acquired.
+            if self.c.support is not None:
+                return ("right_arm", "right_hand")
+            return ("base", "torso", "right_arm", "right_hand", "left_arm", "left_hand")
         if arm_group(a):
             return resources(a)
         if a["op"] in ("amend", "slow", "cancel", "hold"):
@@ -580,6 +596,29 @@ class SkillRuntime:
                 "target_revision"
             ):
                 raise ValueError("目标标识不一致")
+            if c.support is not None and op in ("hold", "cancel") and not c.primitive.running:
+                return c.request_halt(HaltRequest(c.epoch + 1))
+            if c.primitive.running:
+                if op in ("hold", "cancel"):
+                    return c.request_halt(HaltRequest(c.epoch + 1))
+                if op == "amend":
+                    p = c.primitive
+                    if (
+                        p.stage not in ("EstablishContact", "Execute")
+                        or p.key
+                        not in ("dry_bench_4_top", "button", "trolley", "dial", "oven_2_door")
+                        or arm_group(a)
+                    ):
+                        raise ValueError("当前接触阶段不可修改")
+                    delta = vector(a.get("delta_position_mm"), 3)
+                    if np.linalg.norm(p.correction + delta) > 80:
+                        raise ValueError("接触修正越界")
+                    self.admit(cmd)
+                    p.correction += delta
+                    c.discard_candidate("接触修正")
+                    return CommitResult(True)
+                if op != "gaze":
+                    raise ValueError("接触原语占用中")
             if c.handoff and op in ("hold", "cancel", "stop"):
                 if op == "stop":
                     c.stop()

@@ -46,6 +46,8 @@ def resources(action):
         return (group,)
     op = action["op"]
     arm = action.get("arm", "right")
+    if op == "support":
+        return ("left_arm", "left_hand")
     if op == "handoff":
         return ("left_arm", "right_arm", "left_hand", "right_hand", "torso")
     if op == "gaze":

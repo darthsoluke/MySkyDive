@@ -51,6 +51,10 @@ class Garment:
         self.velocity = np.zeros_like(self.rest)
         self._sites = {"left": grid[2, -11], "right": grid[2, 11], "bottom": grid[17, 0]}
         self._a, self._b = links[:, :2].astype(np.intp).T.copy()
+        self._xyz_a = (3 * self._a[:, None] + np.arange(3)).ravel()
+        self._xyz_b = (3 * self._b[:, None] + np.arange(3)).ravel()
+        self._delta = np.empty((len(self._a), 3))
+        self._other = np.empty_like(self._delta)
         self._length = np.linalg.norm(self.rest[self._a] - self.rest[self._b], axis=1)
         self._stiff = links[:, 2].copy()
         self._degree = np.bincount(self._a, self._stiff, len(self.rest)) + np.bincount(
@@ -63,7 +67,6 @@ class Garment:
             np.subtract.outer(dx, dx) ** 2 + np.subtract.outer(dy, dy) ** 2 > 27**2
         )
         self._distance = np.empty_like(self._distant, dtype=float)
-        self._dy2 = np.empty_like(self._distance)
         self._grip = None
         self._tcp = None
         self._closed = False
@@ -152,31 +155,41 @@ class Garment:
         a, b = self._a, self._b
         for _ in range(6):
             # Jacobi projections of stretch, bias shear and second-neighbour bending.
-            d = p[a] - p[b]
+            # Fixed mesh indices. Gather into the same workspace on each projection.
+            d = self._delta
+            np.take(p, a, axis=0, out=d, mode="clip")
+            np.take(p, b, axis=0, out=self._other, mode="clip")
+            d -= self._other
             length = np.sqrt(np.einsum("ij,ij->i", d, d) + 1e-10)
             d *= (self._stiff * (self._length / length - 1))[:, None]
-            corr = np.array([np.bincount(a, t, len(p)) - np.bincount(b, t, len(p)) for t in d.T]).T
+            flat = d.ravel()
+            corr = (
+                np.bincount(self._xyz_a, flat, p.size) - np.bincount(self._xyz_b, flat, p.size)
+            ).reshape(p.shape)
             p += corr * self._degree
             if self.attached:
                 p[self._grip] += tcp + self._offset - p[self._grip].mean(axis=0)
-            p[:, 2] = p[:, 2].clip(min=1.6)
+            np.maximum(p[:, 2], 1.6, out=p[:, 2])
 
         # Resolve overlap between spatially adjacent layers along the table normal.
         x, y, z = p.T
+        x = x.copy()
+        y = y.copy()
         distance = self._distance
         np.subtract.outer(x, x, out=distance)
-        np.square(distance, out=distance)
-        np.subtract.outer(y, y, out=self._dy2)
-        np.square(self._dy2, out=self._dy2)
-        distance += self._dy2
-        i, j = np.nonzero(self._distant & (distance < 11**2))
+        np.abs(distance, out=distance)
+        pairs = np.flatnonzero(self._distant & (distance < 11))
+        i, j = np.divmod(pairs, len(p))
+        d2 = distance[i, j] ** 2 + (y[i] - y[j]) ** 2
+        near = d2 < 121
+        i, j = i[near], j[near]
         support = z <= 1.60001
         if len(i):
             # Advect layer order from the previous step and feather contact across
             # the cell edge. This avoids a height jump on entering a new triangle.
             below = old[i, 2] < old[j, 2]
             low, high = np.where(below, i, j), np.where(below, j, i)
-            thickness = 3.2 * np.clip((121 - distance[i, j]) / 56, 0, 1)
+            thickness = 3.2 * np.clip((121 - d2[near]) / 56, 0, 1)
             floor = z[low] + thickness
             support[high[floor >= z[high]]] = True
             np.maximum.at(z, high, floor)

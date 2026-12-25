@@ -153,9 +153,21 @@ class ReleaseGuard:
         ):
             raise ValueError("接收手承重、对向接触或姿态尚未稳定")
 
+    def check_insertion(self, c, key, base):
+        from mechanism_observer import support_force, weight
+
+        if (
+            c.held != key
+            or not c.grasp().stable
+            or support_force(c, base, key) < 0.95 * weight(c, key)
+        ):
+            raise ValueError("承托力未确认，保持夹持")
+
     def before_open(self, c):
         if c.handoff is not None:
             raise ValueError("交接中只允许通过承重确认卸载")
+        if c.held and c.held not in c.bodies:
+            raise ValueError("请先用 place 或 insert 确认承托再释放")
         if not c.held:
             return
         if self.required or np.all(abs(c.position(c.held)[:2] - c.tray.xy) <= HALF):
@@ -178,8 +190,23 @@ class ActionConstraints:
         if not isinstance(step, dict):
             raise TypeError("动作格式无效")
         op = step.get("op")
+        if (
+            c.support is not None
+            and not internal
+            and (
+                op in ("navigate", "body", "drive", "home")
+                or step.get("arm") == "left"
+                and op not in ("support", "cancel", "hold", "stop")
+            )
+        ):
+            raise ValueError("左手支撑期间禁止移动支座或抢占支撑臂")
         if c.handoff and op not in ("handoff", "hold", "cancel", "stop", "gaze"):
             raise ValueError("交接保持中，请先继续交接")
+        from primitives import handles, validate
+
+        if handles(c, step):
+            validate(c, step)
+            return
         if op == "handoff":
             if (
                 set(step) != {"op", "from", "to", "object"}

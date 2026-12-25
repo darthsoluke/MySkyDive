@@ -140,6 +140,10 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
         self._old_ctrl = np.empty_like(self.d.ctrl)
         self.contacts = ContactGraph(self)
         self.mechanisms = Articulated(self)
+        from primitives import PrimitiveRuntime
+
+        self.primitive = PrimitiveRuntime(self)
+        self.support = None
         self.update_obstacles()
         self.collision = CollisionGuard(self)
         self.wbc = WholeBodyController(self)
@@ -274,7 +278,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
                 catalog[row["id"]].update(row)
         if not only or only in STATION:
             live = self.physical.catalog(
-                mechanisms if mechanisms is not None else self.mechanisms.state()
+                mechanisms if mechanisms is not None else self.mechanisms.observe(self), self.held
             )
             if only:
                 return [live[only]]
@@ -316,8 +320,9 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
     def handoff_state(self, grasp=None):
         g = grasp if grasp is not None else self.grasp()
         weight = (
-            self.m.body_mass[self.bodies[self.held].id] * np.linalg.norm(self.m.opt.gravity)
-            if self.held in self.bodies
+            self.m.body_mass[self.physical.entities[self.held].body_ids[0]]
+            * np.linalg.norm(self.m.opt.gravity)
+            if self.held in self.physical.entities
             else 0.0
         )
         data = {
@@ -343,7 +348,10 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
         return {
             "handoff": self.handoff_state(grasp),
             "grasp_revision": self.gripper.revision,
-            "mechanisms": self.mechanisms.state(),
+            "mechanisms": self.mechanisms.observe(self),
+            "primitive": self.primitive.stage,
+            "support": "left" if self.support is not None else None,
+            "contact_result": self.primitive.last.copy(),
             "mechanism_revision": self.mechanisms.mechanism_revision,
             "contact_revision": self.contacts.contact_revision,
             "tcp_mm": self.tcp.round(1).tolist(),
@@ -400,7 +408,10 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
     def _fail(self, reason):
         if self.dex.pen and self.dex.pen.lost:
             self.emit("grasp_lost", object="pen")
+        interrupted = self.primitive.running
         self._clear_motion()
+        if interrupted:
+            self.primitive.enter("Blocked" if "力" in reason or "Blocked" in reason else "Fault")
         self.busy = False
         self.error = self.status = reason
         self.phase = State.FAULT
@@ -444,7 +455,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
                 if self.world.carried
                 else "已夹持衣物"
                 if self.shirt.attached
-                else f"已夹持{ITEMS[self.held].name}"
+                else f"已夹持{self.physical.entities[self.held].name}"
                 if self.held
                 else "已完成"
             )
@@ -527,9 +538,14 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             yield move(*path[-1][:2], 110)
 
     def _single(self, plan):
+        from primitives import handles
+
         for step in plan:
             op = self._task = step["op"]
             key = step.get("object")
+            if handles(self, step):
+                yield from self.primitive.run(step)
+                continue
             if key in STATION and op not in ("navigate", "inspect"):
                 raise ValueError("该物体由真实接触驱动")
             self.world.push_targets = []
@@ -648,7 +664,9 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
                     yield from self.park()
                 self.workspace(False)
                 if self.held and self.held != key:
-                    raise ValueError(f"当前夹持{ITEMS[self.held].name}，需要先松手")
+                    raise ValueError(
+                        f"当前夹持{self.physical.entities[self.held].name}，需要先松手"
+                    )
                 if op == "pick":
                     yield from self._pick(key)
                 elif op in INSTRUMENTS:
@@ -885,6 +903,8 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             self.drive()
             self.tray.update(self)
             self.contacts.update(self)
+            if self.support is not None:
+                self.primitive.monitor_support()
             if self.collision.allowed:
                 self.collision.validate_contacts(self)
             if self.mechanisms.update(self):
