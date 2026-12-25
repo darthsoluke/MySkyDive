@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from uuid import uuid4
 
+import numpy as np
+
 
 class Priority(IntEnum):
     P0_HARDWARE_SAFETY = 0
@@ -55,7 +57,7 @@ def resources(action):
         return ()
     if op == "stop":
         return tuple(sorted(RESOURCES))
-    return ("base", "torso", "right_arm", "right_hand")
+    return ("base", "torso", arm + "_arm", arm + "_hand")
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +116,11 @@ class IntentArbiter:
         self.locks = {}
         self.revisions = {}
         self.seen = {}
+
+    @staticmethod
+    def compose_contact(nominal, delta, low, high):
+        """Superimpose the local P2 correction without acquiring or revoking P4 locks."""
+        return np.clip(nominal + delta, low, high)
 
     def revision(self, group):
         return self.revisions.get(group, 0)

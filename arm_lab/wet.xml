@@ -1,14 +1,54 @@
 <mujoco model="MSD G1 wet bench">
-  <include file="g1.xml" />
-  <option>
+  <compiler angle="radian" />
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="20" iterations="60">
     <flag multiccd="enable" />
   </option>
   <default>
+    <joint armature=".05" damping=".6" />
+    <geom type="capsule" size=".039" contype="2" conaffinity="1" />
     <default class="vessel">
       <geom type="cylinder" contype="1" conaffinity="3" condim="6" friction="1.3 .006 .0015" solref=".004 1" solimp=".98 .999 .001" />
     </default>
   </default>
   <worldbody>
+    <geom name="table" type="box" pos=".055 -.155 -.026" size=".54 .245 .026" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    <body name="goal" mocap="true" />
+    <body name="mount" mocap="true">
+      <body name="r1" pos="-.018 .234 .4635" quat=".70710678 0 0 -.70710678" gravcomp="1">
+        <joint name="q1" axis="0 -1 0" />
+        <geom fromto="0 0 0 0 -0.04 0" mass="0.37" />
+        <body name="r2" pos="0 0 0" gravcomp="1">
+          <joint name="q2" axis="-1 0 0" />
+          <geom fromto="0 0 0 0 -0.305 0" mass="1.15" />
+          <body name="r3" pos="0 -.305 0" gravcomp="1">
+            <joint name="q3" axis="0 -1 0" />
+            <geom fromto="0 0 0 0 -0.04 0" mass="0.27" />
+            <body name="r4" pos="0 0 0" gravcomp="1">
+              <joint name="q4" axis="0 0 1" />
+              <geom fromto="0 0 0 0 -0.1975 0" mass="0.71" />
+              <body name="r5" pos="0 -.1975 0" gravcomp="1">
+                <joint name="q5" axis="0 -1 0" />
+                <geom fromto="0 0 0 0 -0.04 0" mass="0.21" />
+                <body name="r6" pos="0 0 0" gravcomp="1">
+                  <joint name="q6" axis="0 0 -1" />
+                  <geom fromto="0 0 0 0 -0.1805 0" mass="0.43" />
+                  <body name="r7" pos="0 -.1805 0" gravcomp="1">
+                    <joint name="q7" axis="0 -1 0" />
+                    <geom fromto="0 0 0 0 -0.119 0" mass="0.47" />
+                    <site name="tcp" pos="0 -.209 0" size=".001" />
+                    <include file="sharpa_right_body.xml" />
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+    <body name="block" pos="0 0 .023">
+      <freejoint />
+      <geom name="cube" type="box" size=".023 .023 .023" mass=".080" contype="1" conaffinity="3" condim="4" friction="1.3 .005 .001" solref=".004 1" />
+    </body>
     <body name="jar" pos="0 .008 .030" childclass="vessel">
       <freejoint />
       <geom name="sample" pos="0 0 -.005" size=".025 .025" mass=".102" />
@@ -51,14 +91,7 @@
                     <joint name="aux_q7" axis="-0 -1 -0" />
                     <geom fromto="0 -0 0 0 0.119 0" mass="0.47" />
                     <site name="aux_tcp" pos="0 .209 0" size=".001" />
-                    <body name="aux_left" pos="-0.005 0.209 0" gravcomp="1" childclass="jaw">
-                      <joint name="aux_left_slide" axis="-1 0 0" />
-                      <geom name="aux_left_pad" />
-                    </body>
-                    <body name="aux_right" pos="0.005 0.209 0" gravcomp="1" childclass="jaw">
-                      <joint name="aux_right_slide" axis="1 0 0" />
-                      <geom name="aux_right_pad" />
-                    </body>
+                    <include file="sharpa_left_body.xml" />
                   </body>
                 </body>
               </body>
@@ -68,12 +101,19 @@
       </body>
     </body>
     <body name="tracking_tray" pos=".085 -.205 .003">
-      <joint name="tray_x" type="slide" axis="1 0 0" range="-.205 .035" damping="12" armature="0"/>
-      <joint name="tray_y" type="slide" axis="0 1 0" range="-.005 .145" damping="12" armature="0"/>
-      <geom name="tray_support" type="box" size=".047 .039 .003" mass=".22" contype="1" conaffinity="3" friction="1.1 .005 .001"/>
+      <joint name="tray_x" type="slide" axis="1 0 0" range="-.205 .035" damping="12" armature="0" />
+      <joint name="tray_y" type="slide" axis="0 1 0" range="-.005 .145" damping="12" armature="0" />
+      <geom name="tray_support" type="box" size=".047 .039 .003" mass=".22" contype="1" conaffinity="3" friction="1.1 .005 .001" />
     </body>
   </worldbody>
   <actuator>
+    <position joint="q1" kp="1900" dampratio="1" />
+    <position joint="q2" kp="2100" dampratio="1" />
+    <position joint="q3" kp="1350" dampratio="1" />
+    <position joint="q4" kp="1250" dampratio="1" />
+    <position joint="q5" kp="780" dampratio="1" />
+    <position joint="q6" kp="780" dampratio="1" />
+    <position joint="q7" kp="360" dampratio="1" />
     <position joint="aux_q1" kp="1900" dampratio="1" />
     <position joint="aux_q2" kp="2100" dampratio="1" />
     <position joint="aux_q3" kp="1350" dampratio="1" />
@@ -81,8 +121,12 @@
     <position joint="aux_q5" kp="780" dampratio="1" />
     <position joint="aux_q6" kp="780" dampratio="1" />
     <position joint="aux_q7" kp="360" dampratio="1" />
-    <position joint="aux_left_slide" kp="2500" kv="21" forcerange="-16 16" />
-    <position joint="aux_right_slide" kp="2500" kv="21" forcerange="-16 16" />
   </actuator>
-  <include file="sharpa_pair.xml"/>
+  <include file="sharpa_pair.xml" />
+  <sensor>
+    <force name="left_force" site="left_ft" />
+    <torque name="left_torque" site="left_ft" />
+    <force name="right_force" site="right_ft" />
+    <torque name="right_torque" site="right_ft" />
+  </sensor>
 </mujoco>

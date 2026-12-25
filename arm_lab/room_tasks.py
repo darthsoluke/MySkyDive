@@ -139,12 +139,9 @@ class RoomTasks(Mobility):
                 return
             if key in self.bodies and action in ("restore", "repair"):
                 b = self.bodies[key]
-                joint = self.m.body(b.id).jntadr[0]
-                q = self.m.jnt_qposadr[joint]
-                v = self.m.jnt_dofadr[joint]
-                self.d.qpos[q : q + 3] = self.homes[key] * 0.001
-                self.d.qpos[q + 3 : q + 7] = [1.0, 0.0, 0.0, 0.0]
-                self.d.qvel[v : v + 6] = 0.0
+                free = self.jmap.free_body(b.name)
+                self.d.qpos[free.qpos] = (*self.homes[key] * 0.001, 1, 0, 0, 0)
+                self.d.qvel[free.qvel] = 0.0
                 self.m.geom_contype[self.m.geom_bodyid == b.id] = 1
                 self.m.geom_conaffinity[self.m.geom_bodyid == b.id] = 3
             if key in self.bodies and action == "break":

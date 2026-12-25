@@ -101,7 +101,7 @@ class Limits(unittest.TestCase):
     def test_remove_before_release(self):
         c = self.c
         approach_tray(c)
-        opening = c.jaw
+        opening = c.hands["right"].gap_mm
         r = c.steer(
             c.skills.envelope(
                 {"op": "external_target", "object": TRAY, "target_mm": [-110, -160, 6]}
@@ -110,7 +110,8 @@ class Limits(unittest.TestCase):
         self.assertTrue(r.accepted)
         for _ in range(200):
             c.step_control()
-            self.assertLessEqual(c.jaw, opening)
+            self.assertLessEqual(c.hands["right"].gap_mm, opening)
+            self.assertFalse(c.releasing)
             self.assertEqual(c.held, "bottle")
         self.assertIn("release_denied", [e.kind for e in c.drain_events()])
 

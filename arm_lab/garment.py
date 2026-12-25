@@ -2,6 +2,7 @@
 
 from math import ceil, cos, pi, sin
 
+import mujoco as mj
 import numpy as np
 
 
@@ -71,28 +72,45 @@ class Garment:
     def attached(self):
         return self._grip is not None
 
+    @staticmethod
+    def finger_target(half_gap, pinch):
+        """Adduct the index against the thumb while the other digits stay clear."""
+        q = pinch(half_gap * 1000)
+        q[[0, 1, 5, 6]] += np.radians([-8, 4, 8, 14])
+        q[9:] = pinch(23)[9:]
+        return q
+
+    def step_hand(self, dt, hand):
+        # Opposing points of the actual elastomer convex hulls. Hysteresis
+        # keeps the cloth anchor through small contact solver oscillations.
+        tips = hand.sensors
+        pair = np.empty(6)
+        gap = mj.mj_geomDistance(hand.m, hand.d, tips[0], tips[1], 0.2, pair) * 1000
+        anchor = (pair[:3] + pair[3:]) * 500
+        self.step(dt, anchor, gap <= (7.0 if self.attached else 3.5))
+
     def fold_path(self, part):
-        """Five waypoints for the tool only. Start with the jaw open, pinch, move, release."""
+        """Five TCP waypoints with the Wave pinch centre offset in table mm."""
         p = self.positions[self._sites[part]]
-        start = p[:2].clip((-230, -168), (230, 48))
+        start = (p[:2] + [2, 17.5]).clip((-230, -168), (230, 65))
         end = start.copy()
         if part == "bottom":
-            end[1] = 19
+            end[1] = 36.5
         else:
-            end[0] = -7 if part == "left" else 7
+            end[0] = -5 if part == "left" else 9
         height = 0.43 * np.linalg.norm(start - end)
         path = []
         for a in np.linspace(0, pi, 5):
             x, y = (start + end) / 2 + (start - end) * cos(a) / 2
-            z = max(23, p[2] + 21) + height * sin(a) + 3 * (1 - cos(a))
+            z = max(16, p[2] + 14) + height * sin(a) + 3 * (1 - cos(a))
             path.append((float(x), float(y), float(z)))
         return path
 
     def _pinch(self, tcp):
         delta = self.positions - tcp
         near = np.sum(delta[:, :2] ** 2, axis=1)
-        pick = np.argmin(near + (delta[:, 2] + 21) ** 2)
-        if near[pick] <= 26**2 and abs(delta[pick, 2]) <= 25:
+        pick = np.argmin(near + (delta[:, 2] + 11) ** 2)
+        if near[pick] <= 15**2 and abs(delta[pick, 2]) <= 16:
             local = self.positions - self.positions[pick]
             self._grip = np.flatnonzero(np.sum(local**2, axis=1) <= 24**2)
             self._offset = self.positions[self._grip].mean(axis=0) - tcp

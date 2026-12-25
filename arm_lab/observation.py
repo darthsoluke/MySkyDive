@@ -35,6 +35,19 @@ def thaw(x):
 
 
 @dataclass(frozen=True, slots=True)
+class HandGrasp:
+    arm: str
+    object_id: str | None
+    phase: str
+    stable: bool
+    contacts: int
+    load_n: float
+    support_n: float
+    slip_risk: float
+    lost_ticks: int
+
+
+@dataclass(frozen=True, slots=True)
 class GraspState:
     object_id: str | None
     source: str
@@ -42,6 +55,11 @@ class GraspState:
     lost_ticks: int
     releasing: bool
     stable: bool
+    left: HandGrasp | None = None
+    right: HandGrasp | None = None
+    owners: tuple[str, ...] = ()
+    transfer_phase: str | None = None
+    revision: int = 0
 
 
 @dataclass(frozen=True, slots=True)

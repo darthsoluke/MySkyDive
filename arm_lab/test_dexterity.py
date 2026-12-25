@@ -89,13 +89,24 @@ class Dexterity(unittest.TestCase):
 
     def test_wave_pose_is_independent_of_removed_linkage(self):
         cell = self.cell
-        before = cell.transforms()
-        cell.d.qpos[[7, 8, 37, 38]] = 0.07
-        np.testing.assert_array_equal(cell.transforms(), before)
+        for side in ("left", "right"):
+            arm = cell.jmap.side(side)
+            hand = cell.hands[side]
+            self.assertEqual(cell.m.body_parentid[arm.palm_body], arm.wrist_body)
+            self.assertEqual(cell.m.body_mocapid[arm.palm_body], -1)
+            local = hand.d.body(arm.palm_body).xpos - hand.d.body(arm.wrist_body).xpos
+            self.assertAlmostEqual(np.linalg.norm(local), 0.065)
+            before = hand.d.geom_xpos[hand.sensors].copy()
+            self.execute({"op": "hand", "arm": side, "angles": [0.0] * 22})
+            self.assertGreater(np.linalg.norm(hand.d.geom_xpos[hand.sensors] - before), 0.01)
 
     def test_joint_mapping(self):
         c = self.cell
-        self.assertEqual(c.m.nu, 62)
+        self.assertEqual(c.m.nu, 58)
+        ids = np.concatenate(
+            [group.ctrl for a in c.jmap.arms.values() for group in (a.arm, a.hand)]
+        )
+        np.testing.assert_array_equal(np.sort(ids), np.arange(c.m.nu))
         for arm in ("left", "right"):
             self.execute({"op": "hand", "arm": arm, "angles": [0.0] * 22})
             state = c.state()["hands"][arm]

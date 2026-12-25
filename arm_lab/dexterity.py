@@ -49,7 +49,7 @@ class Dexterity:
         if self.pen:
             origin, rotation = wrist_frame(cell.d, "right")
             d = self.pen.d
-            for i, name in enumerate(cell.hands["right"].links, 1):
+            for name, i in self.pen.hand_bodies.items():
                 hand[name] = (
                     ORIGIN + WORLD @ (origin + rotation @ d.xpos[i]),
                     WORLD @ rotation @ d.xmat[i].reshape(3, 3),
@@ -74,7 +74,7 @@ class Dexterity:
             tip_positions = self.pen.d.geom_xpos[self.pen.ids] @ r.T + p
             hands["right"] = {
                 "mode": "rolling",
-                "angles_deg": np.degrees(self.pen.d.qpos[:22]).round(2).tolist(),
+                "angles_deg": np.degrees(self.pen.d.qpos[self.pen.fingers.qpos]).round(2).tolist(),
                 "force_n": self.pen.contact(),
                 "tips_mm": dict(zip(FINGERS, (tip_positions * 1000).round(1).tolist())),
             }

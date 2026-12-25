@@ -7,8 +7,8 @@ from pathlib import Path
 
 import mujoco as mj
 import numpy as np
+from joint_map import FINGERS, FreeBody, JointGroup
 
-FINGERS = ("thumb", "index", "middle", "ring", "pinky")
 XML = Path(__file__).parent / "sharpa" / "right_sharpa_wave" / "right_sharpa_wave.xml"
 
 
@@ -84,6 +84,16 @@ class Pen:
         self.corrections = 0
         self.perturbations = 0
         self.d = mj.MjData(self.m)
+        self.fingers = JointGroup.wave(self.m, "right")
+        self.hand_bodies = {
+            self.m.body(i).name: i
+            for i in (self.m.body("right_hand_C_MC").id, *self.m.jnt_bodyid[self.fingers.joint_ids])
+        }
+        self.barrel = FreeBody.build(self.m, "pen")
+        self.xyz = self.barrel.qpos[:3]
+        self.quaternion = self.barrel.qpos[3:]
+        self.spin_dof = self.barrel.qvel[4]  # angular velocity about local Y
+        self.joint_limits = self.m.jnt_range[self.fingers.joint_ids].T
         self.ids = [self.m.geom(f"right_{f}_elastomer").id for f in FINGERS]
         self.q0 = np.radians([88, -11, 46, 4, 37] + [15, 0, 77, 45] * 3 + [6, 25, 0, 52, 26])
         self.q = self.q0.copy()
@@ -93,16 +103,16 @@ class Pen:
         self.last = 0
         self.target = 0
         self.clock = 0
-        self.d.qpos[:22] = self.q0
+        self.d.qpos[self.fingers.qpos] = self.q0
         initial = rng.uniform(-np.pi, np.pi)
-        self.d.qpos[-4:] = [np.cos(initial / 2), 0, np.sin(initial / 2), 0]
+        self.d.qpos[self.quaternion] = [np.cos(initial / 2), 0, np.sin(initial / 2), 0]
         self.last = initial
         self.initial = initial
         for _ in range(28):
-            self.d.qpos[:22] = self.q
+            self.d.qpos[self.fingers.qpos] = self.q
             mj.mj_forward(self.m, self.d)
             self.solve(self.coords(self.theta, self.radius + 8))
-        self.d.ctrl[:] = self.q
+        self.d.ctrl[self.fingers.ctrl] = self.q
         for _ in range(100):
             self.step()
         self.angle = 0
@@ -114,11 +124,13 @@ class Pen:
         d = self.d
         for i, g in enumerate(self.ids):
             mj.mj_jacGeom(self.m, d, self.J[i], None, g)
-        j = self.J[:, :, :22] * 1000
+        j = self.J[:, :, self.fingers.qvel] * 1000
         rhs = xyz - d.geom_xpos[self.ids] * 1000
         inv = np.linalg.solve(j @ j.transpose(0, 2, 1) + np.eye(3) * 34, rhs[..., None])
         change = (j.transpose(0, 2, 1) @ inv).sum(axis=0)[:, 0]
-        self.q = np.clip(d.qpos[:22] + np.clip(change, -0.15, 0.15), *self.m.jnt_range[:22].T)
+        self.q = np.clip(
+            d.qpos[self.fingers.qpos] + np.clip(change, -0.15, 0.15), *self.joint_limits
+        )
 
     def step(self):
         d = self.d
@@ -134,22 +146,26 @@ class Pen:
             angles = self.theta - swing * arc
             r = self.radius + radius + lift * lift_height
             self.solve(self.coords(angles, r))
-            d.ctrl[:] = self.q
+            d.ctrl[self.fingers.ctrl] = self.q
         if self.pulse_ticks > 0:
-            d.xfrc_applied[-1, 4] = self.pulse
+            d.xfrc_applied[self.barrel.body_id, 4] = self.pulse
             self.pulse_ticks -= 1
         else:
-            d.xfrc_applied[-1, 4] = 0
+            d.xfrc_applied[self.barrel.body_id, 4] = 0
         mj.mj_step(self.m, d)
-        a = 2 * np.arctan2(d.qpos[-2], d.qpos[-4])
+        a = 2 * np.arctan2(d.qpos[self.quaternion[2]], d.qpos[self.quaternion[0]])
         self.angle += (a - self.last + np.pi) % (2 * np.pi) - np.pi
         self.last = a
         self.clock += 1
         self.drop_ticks = self.drop_ticks + 1 if d.ncon == 0 else 0
-        self.lost = np.linalg.norm(d.qpos[22:25] * 1000 - self.center) > 25 or self.drop_ticks > 32
+        self.lost = (
+            np.linalg.norm(d.qpos[self.xyz] * 1000 - self.center) > 25 or self.drop_ticks > 32
+        )
         self.stable = (
             self.stable + 1
-            if abs(self.target - self.angle) < 0.035 and abs(d.qvel[-2]) < 0.65 and d.ncon >= 2
+            if abs(self.target - self.angle) < 0.035
+            and abs(d.qvel[self.spin_dof]) < 0.65
+            and d.ncon >= 2
             else 0
         )
 
@@ -174,8 +190,8 @@ class Pen:
             "accumulated_deg": round(float(np.degrees(self.angle)), 2),
             "target_deg": round(float(np.degrees(self.target)), 2),
             "initial_deg": round(float(np.degrees(self.initial)), 2),
-            "angular_speed_deg_s": round(float(np.degrees(self.d.qvel[-2])), 1),
-            "offset_mm": (self.d.qpos[22:25] * 1000 - self.center).round(2).tolist(),
+            "angular_speed_deg_s": round(float(np.degrees(self.d.qvel[self.spin_dof])), 1),
+            "offset_mm": (self.d.qpos[self.xyz] * 1000 - self.center).round(2).tolist(),
             "radius_mm": round(self.radius, 2),
             "mass_g": round(self.mass * 1000, 2),
             "corrections": self.corrections,
@@ -211,7 +227,7 @@ class Pen:
                 cost += max(0, 2 - trial.d.ncon) * 0.003
                 if trial.stable >= 6:
                     break
-            slip = np.linalg.norm(trial.d.qpos[22:25] * 1000 - self.center)
+            slip = np.linalg.norm(trial.d.qpos[self.xyz] * 1000 - self.center)
             cost += 0.065 * slip + abs(trial.angle - self.target)
             if cost < best:
                 chosen = profile
@@ -234,7 +250,7 @@ class Pen:
         self.gait = (0.25, 7.15, 3.3, 2.05) if degrees < 0 else (0.27, 6.75, 3.25, 2.1)
         self.stable = 0
         for tick in range(round((2.8 + abs(degrees) / 46.0) / self.m.opt.timestep)):
-            slip = np.linalg.norm(self.d.qpos[22:25] * 1000 - self.center)
+            slip = np.linalg.norm(self.d.qpos[self.xyz] * 1000 - self.center)
             search = (degrees >= 0 and tick % 210 == 0) or (tick % 90 == 0 and slip > 7)
             if worker:
                 worker.pen(self, search)

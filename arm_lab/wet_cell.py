@@ -1,6 +1,7 @@
 """Contact-driven G1 wet bench. Coordinates are millimetres relative to the table."""
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import mujoco as mj
 import numpy as np
@@ -9,11 +10,14 @@ from body_motion import BodyMotion
 from dexterity import Dexterity
 from execution import Execution, HaltReason, HaltRequest, State
 from free_motion import FreeMotion
-from g1 import G1, ORIGIN, WORLD
+from g1 import G1, ORIGIN, WORLD, joint_angles
 from garment import Garment
-from plant import CLOSED, HOME, OPEN
+from grasp_controller import GraspController
+from joint_map import RobotJointMap
+from plant import HOME, OPEN
 from room_tasks import RoomTasks
 from skill_runtime import SkillRuntime
+from tactile import Tactile
 from tracking_tray import TOP, TRAY, TrackingTray
 
 
@@ -43,7 +47,26 @@ def move(x, y, z):
     return {"op": "move", "x": x, "y": y, "z": z}
 
 
-class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
+class WetPlant:
+    pack_poses = staticmethod(G1.pack_poses)
+
+    def __init__(self):
+        self.m = mj.MjModel.from_xml_path(str(Path(__file__).with_name(self.model)))
+        self.d = mj.MjData(self.m)
+        self.jmap = RobotJointMap.build(self.m)
+        self.right = self.jmap.side("right").arm
+        self.reset()
+
+    @property
+    def tcp(self):
+        return self.d.site("tcp").xpos * 1000
+
+    @property
+    def gap(self):
+        return self.hands["right"].gap_mm
+
+
+class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
     model = "wet.xml"
     worker = None
 
@@ -74,12 +97,13 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
         self.last_throw = None
         self.p = np.array(HOME, dtype=float)
         self.jaw = OPEN
-        self.d.qpos[:7] = self.inverse(self.p)
-        self.d.qpos[7:9] = OPEN
-        self.d.ctrl[:9] = self.d.qpos[:9]
-        self.d.qpos[9:11] = [-0.170, 0.008]
-        mj.mj_step(self.m, self.d, nstep=125)
+        self.d.qpos[self.right.qpos] = self.d.ctrl[self.right.ctrl] = joint_angles(self.p)
+        self.d.qpos[self.jmap.free_body("block").qpos[:2]] = [-0.170, 0.008]
         self.reset_hands()
+        mj.mj_step(self.m, self.d, nstep=125)
+        self.touch = Tactile(self)
+        self.touch.update(self)
+        self.gripper = GraspController(self)
         self.homes = {key: self.position(key).round(1) for key in ITEMS}
         self.results = []
         self.measuring = None
@@ -248,6 +272,10 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
             "last_throw": self.last_throw,
             "finger_push_mm": self.world.pushed.copy(),
             "damaged": [key for key in self.world.changed if self.world.objects[key].damage],
+            "finger_contacts": self.contact_count,
+            "grasp_strategy": self.gripper.strategy,
+            "grasp_phase": self.gripper.phase,
+            "grasp_arm": self.gripper.side if self.held else None,
             "pad_contacts": self.contact_count,
             "jaw_open": self.jaw == OPEN,
             "busy": self.busy,
@@ -347,12 +375,16 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
         if self.held or self.world.carried or self.shirt.attached:
             raise ValueError("请先松开手里的物体再切换台面")
         if not (self.fabric or self.dex.mode):
-            self.saved_objects = self.d.qpos[9:30].copy()
-            for i in range(3):
-                self.d.qpos[9 + 7 * i : 12 + 7 * i] = [2 + i * 0.2, 1.0, -0.75]
-        if not (cloth or precision):
-            self.d.qpos[9:30] = self.saved_objects
-        self.d.qvel[9:27] = 0.0
+            self.saved_objects = {}
+            for i, item in enumerate(ITEMS.values()):
+                group = self.jmap.free_body(item.body)
+                self.saved_objects[item.body] = self.d.qpos[group.qpos]
+                self.d.qpos[group.qpos[:3]] = [2 + i * 0.2, 1.0, -0.75]
+        for item in ITEMS.values():
+            group = self.jmap.free_body(item.body)
+            if not (cloth or precision):
+                self.d.qpos[group.qpos] = self.saved_objects[item.body]
+            self.d.qvel[group.qvel] = 0.0
         self.m.geom_contype[self.tray.geom] = 0 if cloth or precision else 1
         self.m.geom_conaffinity[self.tray.geom] = 0 if cloth or precision else 3
         self.fabric = cloth
@@ -410,6 +442,22 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
             op = self._task = step["op"]
             key = step.get("object")
             self.world.push_targets = []
+            if (
+                self.held
+                and self.gripper.side == "left"
+                and op
+                in (
+                    "transfer",
+                    "return",
+                    "throw",
+                    "drop",
+                    "place",
+                    "weigh",
+                    "optical",
+                    "request_release",
+                )
+            ):
+                raise ValueError("左手持物，请先使用左手释放")
             if op in ("reach", "track"):
                 data = step.copy()
                 if op == "track":
@@ -519,25 +567,16 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
 
     def _pick(self, key):
         item = ITEMS[key]
-        if not self.held:
-            if self.bodies[key].xmat[8] < 0.995:
-                raise ValueError(f"{item.name}倾倒，无法垂直夹取")
-            self.status = f"对准{item.name}"
-            if self.jaw != OPEN:
-                yield {"op": "open"}
-            if self.p[2] < CLEAR:
-                yield move(*self.p[:2], CLEAR)
-            xy = self.position(key)[:2]
-            yield move(*xy, CLEAR)
-            yield move(*xy, item.grasp)
-        if self.jaw != CLOSED:
-            self.status = f"夹取{item.name}"
-            yield {"op": "close"}
-            if self.held != key:
-                raise ValueError(f"未夹稳{item.name}")
-        if self.p[2] != CLEAR:
-            self.status = f"抬升{item.name}"
-            yield move(*self.p[:2], CLEAR)
+        if self.held == key:
+            return
+        if self.bodies[key].xmat[8] < 0.995:
+            raise ValueError(f"{item.name}倾倒，无法垂直夹取")
+        side = self.action.get("arm", "right")
+        self.status = f"夹取{item.name}"
+        self.active = self.gripper.pick(
+            key, side, self.action.get("strategy"), item.grasp + 6, CLEAR
+        )
+        yield None
         if self.held != key or self.position(key)[2] < item.height / 2 + 70:
             raise ValueError("未能稳定抬升物品")
 
@@ -591,10 +630,21 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
         z = self.tcp[2] - self.position(key)[2] + item.height / 2 + 1
         if custom is not None:
             z += custom[2]
-        yield move(*xy, z)
+        # Recenter just above the support before a slow terminal descent.
+        yield move(*xy, z + 13)
+        xy = destination + self.tcp[:2] - self.position(key)[:2]
+        yield {**move(*xy, z), "duration": 0.56}
+        if custom is None:
+            # A leaning vessel settles onto its bottom edge. Centre the load
+            # before unloading, keeping the actual fingertip contacts.
+            delta = destination - self.position(key)[:2]
+            if 1.0 < np.linalg.norm(delta) < 8.0:
+                xy = xy + delta
+                yield {**move(*xy, z), "duration": 0.25}
         yield {"op": "open"}
         self.status = "撤离夹爪"
         yield move(*xy, max(z, CLEAR))
+        yield {"op": "wait", "seconds": 0.24}
         if custom is None and not self._at_rest(key, destination):
             raise ValueError(f"{item.name}未稳定放入{station}")
 
@@ -672,28 +722,8 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
         self.emit("measurement", result=result.copy())
 
     def _contacts(self):
-        contacts = {}
-        for contact in self.d.contact:
-            a, b = contact.geom
-            if b in self.pads:
-                a, b = b, a
-            if a in self.pads and b in self._geom_item:
-                contacts[a] = self._geom_item[b]
-        self.contact_count = len(contacts)
-        held = None
-        if len(contacts) == 2 and len(set(contacts.values())) == 1:
-            held = next(iter(contacts.values()))
-        if self.held and held != self.held and not self.releasing:
-            # A paused servo can briefly unload one pad on restart. Report raw
-            # pad count immediately, but require 10 ms of loss to abort a carry.
-            self._lost += 1
-            if self._lost < 5:
-                return
-            lost, self.held = self.held, held
-            self.emit("grasp_lost", object=lost)
-            self._fail(f"持物中断，{ITEMS[lost].name}失去双侧接触")
-        self._lost = 0
-        self.held = held
+        self.touch.update(self)
+        self.gripper.feedback()
 
     def steer(self, command):
         return self.skills.update(command)
@@ -718,7 +748,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
             if self.fabric:
                 self.cloth_ticks += 1
                 if self.cloth_ticks == 4:
-                    self.shirt.step(4 * self.m.opt.timestep, self.tcp, self.gap < 16)
+                    self.shirt.step_hand(4 * self.m.opt.timestep, self.hands["right"])
                     self.cloth_ticks = 0
             pen = self.dex.pen
             if pen and not pen.lost and not (self.busy and self._task == "spin"):

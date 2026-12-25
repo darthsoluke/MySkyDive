@@ -205,14 +205,17 @@ class Cube:
         slip = 0
         count = 0
         dt = cell.m.opt.timestep
-        bias = cell.d.qfrc_applied[6]
+        arm = cell.jmap.side("right").arm
+        wrist = arm.names.index("q7")
+        dof, motor = arm.qvel[wrist], arm.ctrl[wrist]
+        bias = cell.d.qfrc_applied[dof]
         cell._vertical = False
         try:
             for u in cell._phases(0.65 * abs(target - start) / (pi / 2) + 0.18):
                 demand = start + (target - start) * _smooth(min(1, u * 1.25))
                 yaw = rz(demand)
                 cell.p = CENTER + TOP * PITCH + yaw @ offset
-                cell.d.ctrl[:7] = cell._solve(
+                cell.d.ctrl[arm.ctrl] = cell._solve(
                     cell.p, WORLD @ cell.shoulder_rotation.T @ yaw @ NEUTRAL
                 )
                 yield None
@@ -222,13 +225,13 @@ class Cube:
                 # Quasi-static clutch. A 30 mm moment arm on opposite sides
                 # limits the torque available to overcome the loaded rotor.
                 normal = self._forces(cell)
-                servo = abs(cell.d.actuator_force[6])
+                servo = abs(cell.d.actuator_force[motor])
                 servo_peak = max(servo_peak, servo)
                 capacity = min(0.8 * 0.060 * normal, servo)
                 load = 0.006 + 0.002 * abs(step) / dt
                 self.torque = np.sign(step) * min(capacity, load)
                 # The seventh joint is positive about the downward axis.
-                cell.d.qfrc_applied[6] = bias + self.torque
+                cell.d.qfrc_applied[dof] = bias + self.torque
                 self.angle += step * min(1.0, capacity / load)
                 peak = max(peak, abs(self.torque))
                 count = max(count, self.contacts)
@@ -236,7 +239,7 @@ class Cube:
                 if slip * dt > 0.045:
                     break
         finally:
-            cell.d.qfrc_applied[6] = bias
+            cell.d.qfrc_applied[dof] = bias
             self.torque = 0.0
         return count, peak, servo_peak
 

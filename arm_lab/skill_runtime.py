@@ -99,8 +99,8 @@ class Segment:
             raise ValueError("重规划时长越界")
         self.duration = t
 
-    def sample(self):
-        self.tick += 1
+    def sample(self, rate=1.0):
+        self.tick = min(self.total, self.tick + rate)
         u = self.tick / self.total
         t = self.duration
         # de Casteljau retains derivatives even for tiny corrections.
@@ -160,7 +160,7 @@ class DriveSkill(Segment):
 
     def apply(self, c):
         axes = c.body_axes.copy()
-        axes[self.indices] = self.sample()
+        axes[self.indices] = self.sample(1.0 if isinstance(self, GazeSkill) else c.gripper.speed)
         if np.any(self.indices < 2):
             if self.scene_revision != c.scene_revision:
                 self.floor = _Floor(c.obstacles, BASE + c.body_axes[:2])
@@ -221,13 +221,13 @@ class MoveSkill(Segment):
                 self.solve(c, self.x + (self.goal - self.x) * u)
 
     def apply(self, c):
-        self.command(c, self.sample())
+        self.command(c, self.sample(c.gripper.speed))
 
     def command(self, c, p):
         q = self.solve(c, p)
         c.guard.joints(q)
         c.p = p[:3].copy()
-        c.d.ctrl[:7] = q
+        c.d.ctrl[c.jmap.side("right").arm.ctrl] = q
         c._vertical = bool(np.allclose(p[3:] % 360, 0))
 
 
@@ -408,7 +408,8 @@ class SkillRuntime:
                 self.admit(cmd)
                 c.tray.drag(c, a["target_mm"])
             elif op == "maintain_grasp":
-                if a.get("arm", "right") != "right" or not c.grasp().stable:
+                grasp = c.grasp()
+                if not grasp.stable or (grasp.owners and a.get("arm", "right") not in grasp.owners):
                     raise ValueError("未稳定持物")
                 self.admit(cmd)
             elif op in ("hold", "cancel"):

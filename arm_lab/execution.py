@@ -233,7 +233,8 @@ class Execution:
                 "maintain_grasp",
             ):
                 raise ValueError("请使用在线控制接口")
-            if "right_hand" in resources(action):
+            owner = self.gripper.side if self.held else "right"
+            if owner + "_hand" in resources(action):
                 self.skills.arbiter.release("grasp")
             self.skills.admit(self.skills.envelope(action, self._source or CommandSource.HUMAN))
             # Once admitted, execution owns these resources until the segment completes.
@@ -247,7 +248,13 @@ class Execution:
             self.skills.arbiter.release("motion")
             if self.held or self.world.carried or self.shirt.attached:
                 self.skills.admit(
-                    self.skills.envelope({"op": "maintain_grasp"}, CommandSource.SKILL)
+                    self.skills.envelope(
+                        {
+                            "op": "maintain_grasp",
+                            "arm": self.gripper.side if self.held else "right",
+                        },
+                        CommandSource.SKILL,
+                    )
                 )
             self._last_completed = self.action_id
             self.emit(
@@ -268,6 +275,7 @@ class Execution:
         self.active = self._plan = self.measuring = None
         self.skills.arbiter.revoke_all()
         self.skills.head = None
+        self.gripper.interrupted()
         self.releasing = False
         self.tray.stop()
         self.d.qfrc_applied[:] = 0
@@ -337,7 +345,7 @@ class Execution:
         )
 
     def grasp(self):
-        from observation import GraspState
+        from observation import GraspState, HandGrasp
 
         if self.dex.pen:
             p = self.dex.pen
@@ -358,13 +366,39 @@ class Execution:
             return GraspState("shirt", "cloth", 1, 0, False, True)
         if self.world.carried:
             return GraspState(self.world.carried, "prop", 1, 0, self.releasing, not self.releasing)
+
+        def hand_state(side):
+            data = self.touch[side]
+            owner = self.gripper.side == side
+            held = self.held if owner else None
+            return HandGrasp(
+                arm=side,
+                object_id=held,
+                phase=self.gripper.phase if owner else "Idle",
+                stable=bool(held and data.opposed and not self._lost and not self.releasing),
+                contacts=int(np.count_nonzero(data.force > 0.05)),
+                load_n=float(data.force.sum()),
+                support_n=float(data.support),
+                slip_risk=float(data.risk),
+                lost_ticks=self._lost if owner else 0,
+            )
+
         return GraspState(
             self.held,
             "rigid",
             self.contact_count,
             self._lost,
             self.releasing,
-            bool(self.held and not self._lost and not self.releasing),
+            bool(
+                self.held
+                and self.touch[self.gripper.side].opposed
+                and not self._lost
+                and not self.releasing
+            ),
+            left=hand_state("left"),
+            right=hand_state("right"),
+            owners=(self.gripper.side,) if self.held else (),
+            revision=self.gripper.revision,
         )
 
     def forecast_motion(self, step):
@@ -426,7 +460,7 @@ class Execution:
 
             target = np.radians(step["angles"])
             trial = copy(self.d)
-            trial.qpos[:7] = target
+            trial.qpos[self.jmap.side("right").arm.qpos] = target
             mj.mj_forward(self.m, trial)
             site = trial.site("tcp")
             tcp = site.xpos.copy() * 1000
@@ -438,7 +472,12 @@ class Execution:
                     np.arctan2(r[1, 0], r[0, 0]),
                 ]
             ).tolist()
-            duration = (duration or max(0.25, np.max(abs(target - self.d.ctrl[:7])) / 1.6)) + 0.095
+            duration = (
+                duration
+                or max(
+                    0.25, np.max(abs(target - self.d.ctrl[self.jmap.side("right").arm.ctrl])) / 1.6
+                )
+            ) + 0.095
         else:
             return
         if duration < 0.4:
@@ -457,9 +496,7 @@ class Execution:
 
         links = self.robot_poses()
         state = self.state()
-        state["joint_motion"] = bool(
-            max(abs(self.d.qvel[:9])) > 0.1 or max(abs(self.d.qvel[27:])) > 0.1
-        )
+        state["joint_motion"] = bool(np.any(np.abs(self.d.qvel[self.jmap.robot_dofs]) > 0.1))
         if self.dex.cube.active:
             state["cube_geometry"] = (self.dex.cube.coords.copy(), self.dex.cube.rot.copy())
         bench = self.world.objects["bench"]

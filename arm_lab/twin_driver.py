@@ -12,19 +12,12 @@ from wet_cell import WetCell
 class Twin:
     def __init__(self):
         self.cell = WetCell()
-        m = self.cell.m
         for hand in self.cell.hands.values():
             hand.independent(True)
-        actuator = {joint: i for i, (joint, _) in enumerate(m.actuator_trnid)}
-        rows = []
-        for side, prefix in (("left", "aux_"), ("right", "")):
-            arm = [actuator[m.joint(f"{prefix}q{i}").id] for i in range(1, 8)]
-            first = m.actuator(f"{side}_thumb_CMC_FE_ctrl").id
-            rows.append(arm + list(range(first, first + 22)))
-        self.act = np.array(rows)
-        joints = m.actuator_trnid[self.act, 0]
-        self.pos = m.jnt_qposadr[joints]
-        self.vel = m.jnt_dofadr[joints]
+        sides = [self.cell.jmap.side(s) for s in ("left", "right")]
+        self.act = np.stack([np.r_[a.arm.ctrl, a.hand.ctrl] for a in sides])
+        self.pos = np.stack([np.r_[a.arm.qpos, a.hand.qpos] for a in sides])
+        self.vel = np.stack([np.r_[a.arm.qvel, a.hand.qvel] for a in sides])
         self.seq = self.last = self.lease = 0
 
     def handle(self, req):

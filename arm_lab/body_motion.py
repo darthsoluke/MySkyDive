@@ -17,15 +17,16 @@ class BodyMotion(WaveControl):
         roots = [self.m.body(name).id for name in ("mount", "aux_mount")]
         self._on_mount = np.isin(self.m.body_rootid[self.m.geom_bodyid], roots).astype(np.int8)
         self.mount()
-        self.d.qpos[30:37] = joint_angles(np.array([-178, -34, 154]))
-        self.d.qpos[37:39] = 0.014
-        self.d.ctrl[9:18] = self.d.qpos[30:39]
+        arm = self.jmap.side("left").arm
+        self.d.qpos[arm.qpos] = self.d.ctrl[arm.ctrl] = joint_angles(np.array([-178, -34, 154]))
 
     def body_state(self):
         return {
             "body": dict(zip(BODY_AXES, self.body_axes.round(2).tolist())),
-            "left_joints_deg": np.degrees(self.d.qpos[30:37]).round(2).tolist(),
-            "left_gap_mm": round(float(self.d.qpos[37:39].sum() * 1000), 1),
+            "left_joints_deg": np.degrees(self.d.qpos[self.jmap.side("left").arm.qpos])
+            .round(2)
+            .tolist(),
+            "left_gap_mm": round(float(self.hands["left"].gap_mm), 1),
             "left_tcp_mm": (self.d.site("aux_tcp").xpos * 1000).round(1).tolist(),
         }
 
@@ -42,7 +43,7 @@ class BodyMotion(WaveControl):
         quat = np.empty(4)
         mj.mju_mat2Quat(quat, self.shoulder_rotation.flatten())
         for name in ("mount", "aux_mount"):
-            slot = self.m.body(name).mocapid[0]
+            slot = self.jmap.mocap(name)
             self.d.mocap_pos[slot] = self.shift
             self.d.mocap_quat[slot] = quat
 
@@ -77,7 +78,6 @@ class BodyMotion(WaveControl):
         # Integrate a decaying velocity on the current segment. Never set qpos.
         db = self._delta_body.copy()
         dc = self._delta_ctrl.copy()
-        dc[7:9] = dc[16:18] = 0
         ticks = 40
         if np.any(db):
             ticks = 120
@@ -91,13 +91,13 @@ class BodyMotion(WaveControl):
             if np.any(db):
                 self.body_axes = self.body_axes + db * gain
                 self.mount()
-            self.d.ctrl[:7] += dc[:7] * gain
-            self.d.ctrl[9:16] += dc[9:16] * gain
-            for hand in self.hands.values():
-                if hand.manual:
-                    first = self.m.actuator(hand.side + "_thumb_CMC_FE_ctrl").id
-                    hand.ctrl[:] = np.clip(
-                        hand.ctrl + dc[first : first + 22] * gain, hand.low, hand.high
+            for side, hand in self.hands.items():
+                groups = self.jmap.side(side)
+                arm = groups.arm.ctrl
+                self.d.ctrl[arm] += dc[arm] * gain
+                if hand.manual and not self.touch[side].opposed:
+                    hand.ctrl = np.clip(
+                        hand.ctrl + dc[groups.hand.ctrl] * gain, hand.low, hand.high
                     )
             yield
 
@@ -109,24 +109,20 @@ class BodyMotion(WaveControl):
             yield from self.skills.segment(DriveSkill(self, step))
             self.p = self.tcp
         else:
-            joints = step["op"] == "joints"
-            if not joints:
+            if step["op"] != "joints":
                 self.hands["left"].independent(False)
-            ctrl = self.d.ctrl[9:16] if joints else self.d.ctrl[16:18]
-            start = ctrl.copy()
-            if joints:
-                end = np.radians(step["angles"])
-            elif step["op"] == "grip":
-                end = np.clip(step["gap"] * 0.0005, 0, 0.047)
-            else:
-                end = OPEN if step["op"] == "open" else CLOSED
-            duration = (
-                self.guard.joint_duration(start, end, step.get("duration"), 0.7)
-                if joints
-                else step.get("duration") or 0.32
-            )
+                if step["op"] == "grip":
+                    gap = np.clip(step["gap"] * 0.0005, 0, 0.047)
+                else:
+                    gap = OPEN if step["op"] == "open" else CLOSED
+                yield from self.gripper.aperture("left", gap, step.get("duration") or 0.32)
+                return
+            ctrl = self.jmap.side("left").arm.ctrl
+            start = self.d.ctrl[ctrl]
+            end = np.radians(step["angles"])
+            duration = self.guard.joint_duration(start, end, step.get("duration"), 0.7)
             for u in self._phases(duration):
-                ctrl[:] = start + (end - start) * _smooth(u)
+                self.d.ctrl[ctrl] = start + (end - start) * _smooth(u)
                 yield
             yield from self._wait(0.18)
 

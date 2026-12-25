@@ -206,8 +206,12 @@ class Preemption(unittest.TestCase):
     def test_loss_and_collision_modes(self):
         c = self.c
         self.execute({"op": "pick", "object": "bottle"})
+        before = c.m.geom_conaffinity.copy()
         with self.assertRaises(ValueError):
             c.hands["right"].independent(True)
+        np.testing.assert_array_equal(before, c.m.geom_conaffinity)
+        self.assertTrue(c.grasp().right.stable)
+        self.assertEqual(c.grasp().owners, ("right",))
         c.d.xfrc_applied[c.bodies["bottle"].id, 0] = 60
         self.until(lambda: c.phase == State.FAULT, 200)
         self.assertIsNone(c.held)

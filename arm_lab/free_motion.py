@@ -40,7 +40,7 @@ class FreeMotion:
         roll = atan2(rotation[2, 1], rotation[2, 2])
         yaw = atan2(rotation[1, 0], rotation[0, 0])
         return {
-            "joints_deg": np.degrees(self.d.qpos[:7]).round(2).tolist(),
+            "joints_deg": np.degrees(self.d.qpos[self.right.qpos]).round(2).tolist(),
             "orientation_deg": [round(degrees(v), 2) for v in (roll, pitch, yaw)],
             "tcp_velocity_mm_s": self.tcp_speed.round(1).tolist(),
         }
@@ -65,7 +65,7 @@ class FreeMotion:
             q[5] = -acos(np.clip(-axis[1], -1, 1))
             twist = (forearm @ ry(-q[4]) @ rz(-q[5])).T @ tool
             q[6] = atan2(twist[2, 0], twist[0, 0])
-            q = _nearest(q, self.d.ctrl[:7])
+            q = _nearest(q, self.d.ctrl[self.right.ctrl])
             self.guard.joints(q)
             return q
         except ValueError as exc:
@@ -89,6 +89,14 @@ class FreeMotion:
                 self.active = self._winding(target, angles, duration)
                 return
             tool = WORLD @ self.shoulder_rotation.T @ _orientation(angles) @ NEUTRAL
+            if (
+                (self.held or self.gripper.phase == "Release" and self.gripper.strategy)
+                and not any(angles)
+                and self._task in ("transfer", "place", "weigh", "optical", "return")
+            ):
+                self._vertical = True
+                self.p = self.tcp.copy()
+                tool = WORLD @ self.d.site("tcp").xmat.reshape(3, 3)
             q = self._solve(target, tool)
             vertical = not any(angles)
             length = np.linalg.norm(target - self.p)
@@ -102,7 +110,7 @@ class FreeMotion:
                 speed, accel = (620.0, 3100.0) if self.held else (940.0, 4700.0)
                 duration = max(0.17, 1.875 * length / speed, sqrt(5.78 * length / accel))
                 if not linear:
-                    duration = max(duration, np.max(abs(q - self.d.ctrl[:7])) / 1.6)
+                    duration = max(duration, np.max(abs(q - self.d.ctrl[self.right.ctrl])) / 1.6)
             if linear:
                 path = self._line(target, tool, duration)
             else:
@@ -112,14 +120,17 @@ class FreeMotion:
         elif op == "joints":
             q = np.radians(action["angles"])
             duration = self.guard.joint_duration(
-                self.d.ctrl[:7], q, duration, max(0.25, np.max(abs(q - self.d.ctrl[:7])) / 1.6)
+                self.d.ctrl[self.right.ctrl],
+                q,
+                duration,
+                max(0.25, np.max(abs(q - self.d.ctrl[self.right.ctrl])) / 1.6),
             )
             self._vertical = False
             self.active = self._joints(q, duration, None, False)
         elif op in ("open", "close", "grip"):
             self.hands["right"].independent(False)
             if op == "grip":
-                low, high = self.m.joint("left_slide").range
+                low, high = 0, 0.047
                 gap = float(np.clip(action["gap"] / 2000, low, high))
             else:
                 gap = OPEN if op == "open" else CLOSED
@@ -144,9 +155,12 @@ class FreeMotion:
 
     def _line(self, target, tool, duration):
         start = self.p.copy()
-        for u in self._phases(duration):
+        u = 0.0
+        while u < 1:
+            u = min(1.0, u + self.m.opt.timestep * self.gripper.speed / duration)
+            self.progress = u
             self.p = start + (target - start) * _smooth(u)
-            self.d.ctrl[:7] = self._solve(self.p, tool)
+            self.d.ctrl[self.right.ctrl] = self._solve(self.p, tool)
             yield
         self.p = target
         yield from self._wait(0.095)
@@ -176,16 +190,16 @@ class FreeMotion:
             raise
         self._vertical = False
         for u in self._phases(duration or max(0.25, arc / 180)):
-            self.p, self.d.ctrl[:7] = solve(_smooth(u))
+            self.p, self.d.ctrl[self.right.ctrl] = solve(_smooth(u))
             yield
         yield from self._wait(0.15)
         self.p = target
         self._vertical = bool(np.all(np.mod(angles, 360) == 0))
 
     def _joints(self, q, duration, target, vertical):
-        start = self.d.ctrl[:7].copy()
+        start = self.d.ctrl[self.right.ctrl].copy()
         for u in self._phases(duration):
-            self.d.ctrl[:7] = start + (q - start) * _smooth(u)
+            self.d.ctrl[self.right.ctrl] = start + (q - start) * _smooth(u)
             self.p = self.tcp
             yield
         yield from self._wait(0.095)
@@ -193,15 +207,7 @@ class FreeMotion:
         self._vertical = vertical
 
     def _grip(self, gap, duration):
-        start = self.jaw
-        for u in self._phases(duration):
-            if gap > start and self.held and self.guard.release.required:
-                self.guard.release.before_open(self)
-            self.jaw = start + (gap - start) * _smooth(u)
-            self.d.ctrl[7:9] = self.jaw
-            yield
-        self.jaw = gap
-        yield from self._wait(0.095)
+        yield from self.gripper.aperture("right", gap, duration)
 
     def drive(self):
         previous_shift, previous_rotation = self.shift, self.shoulder_rotation
@@ -212,12 +218,8 @@ class FreeMotion:
                 self.active = None
         # Joint velocities omit translation/rotation of the kinematic mount.
         before = self.tcp
-        # mj_step integrated the last servo increment after its FK pass.
-        # Refresh wrist frames before positioning the two hand roots.
         self.skills.tick_head()
-        mj.mj_kinematics(self.m, self.d)
-        for hand in self.hands.values():
-            hand.sync()
+        self.gripper.regulate()
         if previous_rotation is self.shoulder_rotation:
             mj.mj_step(self.m, self.d)
         else:
@@ -237,7 +239,7 @@ class FreeMotion:
                 self.guard.release.before_open(self)
                 self.releasing = True
                 self.jaw = OPEN
-                self.d.ctrl[7:9] = OPEN
+                self.gripper.release_cast()
             yield
 
     def free_throw(self, step):

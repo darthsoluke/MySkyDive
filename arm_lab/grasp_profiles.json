@@ -1,0 +1,9 @@
+{
+  "defaults":{"bottle":"wrap","jar":"power","cube":"tripod"},
+  "profiles":{
+    "wrap":{"gap":17,"outer":14,"inward":5,"thumb":22,"opposition":0,"middle":0,"reserve":0.08,"limit_n":19},
+    "power":{"gap":17,"outer":14,"inward":5,"thumb":38,"opposition":0,"middle":0,"reserve":0.06,"limit_n":23},
+    "tripod":{"gap":18,"outer":3,"inward":7,"thumb":20,"opposition":0,"middle":1,"reserve":0.48,"limit_n":19},
+    "precision":{"gap":16,"outer":0,"inward":4,"thumb":26,"opposition":1,"middle":0,"reserve":0.12,"limit_n":14}
+  }
+}

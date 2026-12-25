@@ -8,7 +8,7 @@ out="${MSD_DIST:-$root/dist/portable}"
 mkdir -p "$out" "$root/target"
 cargo build --release --locked --workspace
 data=()
-for item in g1.xml wet.xml sharpa_pair.xml g1_links.json sensor_rig.json simulation_limits.json geometry.npz lab_style.qss; do
+for item in g1.xml wet.xml sharpa_pair.xml sharpa_left_body.xml sharpa_right_body.xml grasp_profiles.json g1_links.json sensor_rig.json simulation_limits.json geometry.npz lab_style.qss; do
   data+=(--add-data "$root/arm_lab/$item:.")
 done
 data+=(--add-data "$root/arm_lab/sharpa:sharpa")

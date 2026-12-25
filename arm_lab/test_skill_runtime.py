@@ -26,9 +26,10 @@ class Skills(unittest.TestCase):
         c.start([{"op": "reach", "x": -110, "y": -40, "z": 150, "duration": 3}])
         rng = np.random.default_rng(411)
         c.advance(30)
-        servo = c.d.ctrl[7:9].copy()
+        hand = c.jmap.side("right").hand
         for i in range(200):
             before = c.d.qpos.copy()
+            servo = c.d.ctrl[hand.ctrl].copy()
             old = c.skills.active
             k = c.skills.arbiter.revision("motion")
             action = (
@@ -42,8 +43,11 @@ class Skills(unittest.TestCase):
             for attr in ("x", "v", "a"):
                 np.testing.assert_array_equal(getattr(old, attr), getattr(c.skills.active, attr))
             np.testing.assert_array_equal(before, c.d.qpos)
+            np.testing.assert_array_equal(servo, c.d.ctrl[hand.ctrl])
             c.advance(3)
-            np.testing.assert_array_equal(servo, c.d.ctrl[7:9])
+            self.assertEqual(c.grasp().owners, ("right",))
+            self.assertFalse(c.grasp().releasing)
+            self.assertGreaterEqual(c.grasp().right.contacts, 2)
             self.assertEqual(c.held, "bottle")
         self.assertTrue(c.steer(c.skills.envelope({"op": "hold"})).accepted)
         c.advance(120)

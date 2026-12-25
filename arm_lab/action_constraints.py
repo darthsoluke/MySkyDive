@@ -105,7 +105,8 @@ class ReleaseGuard:
             or abs(p[2] - TOP) > 2
             or np.linalg.norm(p[:2] - tray.xy) > 8
             or not c.held
-            or c.contact_count != 2
+            or not c.touch[c.gripper.side].opposed
+            or c.touch[c.gripper.side].key != c.held
             or c._lost
             or c.held not in c.bodies
         ):
@@ -180,7 +181,13 @@ class ActionConstraints:
             k in step for k in ("x", "y", "yaw", "lift", "waist", "head_yaw", "head_pitch")
         ):
             raise ValueError("缺少机身目标")
+        if "strategy" in step and (
+            op not in ("pick", "grip")
+            or step["strategy"] not in ("wrap", "power", "tripod", "precision")
+        ):
+            raise ValueError("无效的五指抓取策略")
         if "arm" in step and op not in (
+            "pick",
             "joints",
             "move",
             "hand",
@@ -243,6 +250,7 @@ class ActionConstraints:
                 "part",
                 "target_id",
                 "reference_frame",
+                "strategy",
             ):
                 if not isinstance(v, str):
                     raise ValueError("标识无效")
@@ -284,7 +292,7 @@ class ActionConstraints:
             if op == "joints":
                 q = np.radians(vector(step.get("angles"), 7))
                 self.joints(q)
-                start = c.d.ctrl[:7] if side == "right" else c.d.ctrl[9:16]
+                start = c.d.ctrl[c.jmap.side(side).arm.ctrl]
                 dist = np.degrees(abs(q - start)).max()
                 if internal:
                     self.sweep_joints(start, q, side)
@@ -379,14 +387,14 @@ class ActionConstraints:
 
         c = self.c
         probe = copy(c.d)
-        index = c.m.joint("q1" if side == "right" else "aux_q1").qposadr[0]
+        indices = c.jmap.side(side).arm.qpos
         site = c.m.site("tcp" if side == "right" else "aux_tcp")
         wrist = site.bodyid[0]
         size = c.m.geom("table").size
         origin = c.m.geom("table").pos
         count = max(1, int(np.ceil(np.degrees(abs(end - start)).max() / 4)))
         for u in np.linspace(0.0, 1.0, count + 1):
-            probe.qpos[index : index + 7] = start + (end - start) * u
+            probe.qpos[indices] = start + (end - start) * u
             mj.mj_kinematics(c.m, probe)
             tcp = probe.xpos[wrist] + probe.xmat[wrist].reshape(3, 3) @ site.pos
             if np.all(abs(tcp[:2] - origin[:2]) < size[:2] + 0.01) and tcp[2] < 0.012:
