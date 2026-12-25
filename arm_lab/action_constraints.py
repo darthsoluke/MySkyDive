@@ -341,7 +341,7 @@ class ActionConstraints:
             ):
                 if not isinstance(v, str):
                     raise ValueError("标识无效")
-            elif k in ("delta_position_mm", "target_mm", "angles", "direction"):
+            elif k in ("delta_position_mm", "target_mm", "perceived_mm", "angles", "direction"):
                 vector(v, (22 if op == "hand" else 7) if k == "angles" else 3)
             elif (
                 type(v) not in (int, float, np.float64, np.float32)

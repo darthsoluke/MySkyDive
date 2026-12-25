@@ -79,6 +79,12 @@ def receive(pipe, queue, done):
 def command(c, op, arg):
     if op == "control_info":
         return c.fast.info if c.fast else {"backend": "python", "abi": None, "path": None}
+    if op == "set_perception_mode":
+        return c.set_perception_mode(arg)
+    if op == "rearrange":
+        key, dx, dy = arg
+        c.rearrange(key, dx, dy)
+        return None
     if op == "live_stop":
         received = c.seq
         c.steer(c.skills.envelope({"op": "stop"}))

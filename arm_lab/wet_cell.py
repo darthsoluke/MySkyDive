@@ -16,6 +16,7 @@ from g1 import G1, MIRROR, ORIGIN, WORLD, joint_angles
 from garment import Garment
 from grasp_controller import GraspController
 from joint_map import RobotJointMap
+from perception_mode import PerceptionMode, parse_mode
 from physical_world import STATION, PhysicalWorld
 from plant import HOME, OPEN
 from room_tasks import RoomTasks
@@ -65,7 +66,23 @@ class WetPlant:
         import control_fast
 
         self.fast = control_fast.create(self)
+        self.perception_mode = PerceptionMode.SIM_TRUTH
         self.reset()
+
+    def set_perception_mode(self, mode):
+        self.perception_mode = parse_mode(mode)
+        return self.perception_mode.value
+
+    def rearrange(self, key, dx_mm=0.0, dy_mm=0.0):
+        """Test/eval helper: shift a free rigid body on its support surface."""
+        entity = self.physical.entities.get(key)
+        if entity is None or entity.kind != "free":
+            raise ValueError(f"Unknown free body: {key}")
+        adr = self.m.jnt_qposadr[self.m.body_jntadr[entity.body_ids[0]]]
+        self.d.qpos[adr] += float(dx_mm) * 0.001
+        self.d.qpos[adr + 1] += float(dy_mm) * 0.001
+        mj.mj_forward(self.m, self.d)
+        self.scene_revision += 1
 
     def close(self):
         if getattr(self, "fast", None) is not None:
@@ -725,19 +742,26 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
         item = ITEMS[key]
         if self.held == key:
             return
-        if self.bodies[key].xmat[8] < 0.995:
+        vision_only = self.perception_mode == PerceptionMode.SIM_VISION
+        perceived = self.action.get("perceived_mm") if self.action else None
+        if vision_only and perceived is None:
+            raise ValueError("SIM_VISION: 禁止读取真值坐标，请提供视觉估计位姿")
+        if not vision_only and self.bodies[key].xmat[8] < 0.995:
             raise ValueError(f"{item.name}倾倒，无法垂直夹取")
         side = self.action.get("arm", "right")
         self.status = f"夹取{item.name}"
         self.collision.allow(self, side, key)
         self.active = self.gripper.pick(
-            key, side, self.action.get("strategy"), item.grasp + 6, CLEAR
+            key, side, self.action.get("strategy"), item.grasp + 6, CLEAR, perceived_mm=perceived
         )
         try:
             yield None
         finally:
             self.collision.allow(self, side, None)
-        if self.held != key or self.position(key)[2] < item.height / 2 + 70:
+        if vision_only:
+            if self.held != key or not self.grasp().stable:
+                raise ValueError("SIM_VISION: 未能经触觉确认稳定抬升物品")
+        elif self.held != key or self.position(key)[2] < item.height / 2 + 70:
             raise ValueError("未能稳定抬升物品")
 
     def _at_rest(self, key, xy):

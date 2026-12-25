@@ -113,6 +113,7 @@ jobs:
           python arm_lab/test_primitive_preemption.py
           python arm_lab/test_live_primitives.py
           python arm_lab/test_physical_scenarios.py
+          python arm_lab/test_sim_vision.py
       - name: Exercise native graphics context
         if: runner.os == 'macOS'
         working-directory: arm_lab

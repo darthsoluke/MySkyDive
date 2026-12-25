@@ -6,12 +6,15 @@ from io import BytesIO
 from uuid import uuid4
 
 from articulated import DRAWER
+from perception_mode import PerceptionMode
 from physical_context import hidden_ids, model_state, redact
 from PIL import Image
 
 
 class Session:
-    def __init__(self, prompt, provider, view, closed, model=None, *, epoch=0):
+    def __init__(
+        self, prompt, provider, view, closed, model=None, *, epoch=0, world_model=None, mode=None
+    ):
         self.session_id = uuid4().hex
         self.epoch = epoch
         self.observation_seq = 0
@@ -19,6 +22,8 @@ class Session:
         self.provider = provider
         self.model = model
         self.voice = False
+        self.world_model = world_model
+        self.perception_mode = mode or getattr(view.cell, "perception_mode", PerceptionMode.SIM_TRUTH)
         self.selected = view.selected
         self.interjection = None
         self.closed = closed
@@ -89,6 +94,17 @@ class Session:
                 objects.append(o)
             else:
                 objects.append({k: o[k] for k in ("id", "name", "role")})
+        if self.perception_mode == PerceptionMode.SIM_VISION:
+            # Strip ALL simulator ground-truth coordinates; expose only ego WorldModel beliefs.
+            objects = [
+                {k: o[k] for k in ("id", "name", "role") if k in o}
+                for key, o in catalog.items()
+                if key not in hidden
+            ]
+            state.pop("bench_parking", None)
+            state["perception_mode"] = "SIM_VISION"
+            if self.world_model is not None:
+                state["world_model"] = self.world_model.export_context()
         self.observation_seq += 1
         payload = {
             "op": "plan",

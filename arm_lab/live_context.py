@@ -43,11 +43,15 @@ BIMANUAL_FIELDS = (
 
 
 class LiveContext:
-    def __init__(self, backend, coordinator, plan, corrected):
+    def __init__(self, backend, coordinator, plan, corrected, *, world_model=None, mode=None):
+        from perception_mode import PerceptionMode
+
         self.backend = backend
         self.coordinator = coordinator
         self.plan = plan
         self.corrected = corrected
+        self.world_model = world_model
+        self.perception_mode = mode or PerceptionMode.SIM_TRUTH
         self.live_id = uuid4().hex
         self.generation = 0
         self.context_version = 0
@@ -146,6 +150,12 @@ class LiveContext:
         if self.physical_ops:
             info.update(summary(f.robot,f.objects))
             info["error"]=f.execution.error
+        from perception_mode import PerceptionMode
+
+        if self.perception_mode == PerceptionMode.SIM_VISION:
+            info["perception_mode"] = "SIM_VISION"
+            if self.world_model is not None:
+                info["world_model"] = self.world_model.export_context()
         return info
 
     @staticmethod

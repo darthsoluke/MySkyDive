@@ -114,7 +114,9 @@ class GraspController:
         self.enter("Release")
         self.c.hands[self.side].command_gap(OPEN)
 
-    def pick(self, key, side, strategy, z, clear):
+    def pick(self, key, side, strategy, z, clear, perceived_mm=None):
+        from perception_mode import PerceptionMode
+
         c = self.c
         self.side = side
         self.strategy = strategy or CONFIG["defaults"][key]
@@ -130,7 +132,12 @@ class GraspController:
         opened, closed = synergy(self.profile)
         group = c.jmap.side(side)
         arm = group.arm
-        xy = c.position(key)[:2]
+        if perceived_mm is not None:
+            xy = np.asarray(perceived_mm, float)[:2]
+        elif getattr(c, "perception_mode", PerceptionMode.SIM_TRUTH) == PerceptionMode.SIM_VISION:
+            raise ValueError("SIM_VISION: 需要先通过第一视角视觉定位目标")
+        else:
+            xy = c.position(key)[:2]
         goal = np.array([*xy, z])
         # Reflect about the midpoint of the two shoulder bases.
         if side == "left":

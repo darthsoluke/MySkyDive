@@ -97,7 +97,7 @@ def validate(c, a):
             and a[k] <= 0
         ):
             raise ValueError("原语参数超限")
-    for k in ("offset_mm", "direction", "target_mm", "tangent"):
+    for k in ("offset_mm", "direction", "target_mm", "tangent", "perceived_mm"):
         if k in a:
             x = np.asarray(a[k], float)
             if (
@@ -169,7 +169,7 @@ class PrimitiveRuntime:
                     c.inspected_drawer=float(c.mechanisms.drawer.qpos[0])
                 self.last["contents"] = contents(c, key)
             elif op == "pick":
-                yield from self.pick(key)
+                yield from self.pick(key, perceived_mm=a.get("perceived_mm"))
             elif op in ("insert", "place", "return"):
                 yield from self.place(a)
             elif op == "tool_use":
@@ -392,16 +392,21 @@ class PrimitiveRuntime:
         elif abs(actual["angle_deg"] - state["angle_deg"] - np.degrees(angle)) > 12:
             raise ValueError("Blocked · 旋转不足")
 
-    def pick(self, key):
+    def pick(self, key, perceived_mm=None):
+        from perception_mode import PerceptionMode
+
         c = self.c
+        vision_only = getattr(c, "perception_mode", PerceptionMode.SIM_TRUTH) == PerceptionMode.SIM_VISION
         if c.support is not None and key != "marker":
             raise ValueError("请先撤销左手支撑再切换工位")
         if c.held or c.world.carried:
             raise ValueError("先放下持物")
+        if vision_only and perceived_mm is None:
+            raise ValueError("SIM_VISION: 禁止读取真值坐标，请提供视觉估计位姿")
         if (
             key == "marker"
             and c.mechanisms.state()[DRAWER]["position_mm"] < 240
-            and c.position(key)[2] < 0
+            and (perceived_mm[2] if perceived_mm is not None else c.position(key)[2]) < 0
         ):
             raise ValueError("Reobserve · 抽屉开度不足")
         if c.support is None:
@@ -418,7 +423,7 @@ class PrimitiveRuntime:
         hand = c.hands["right"]
         opened, closed = synergy(g.profile)
         self.enter("Approach")
-        origin = c.position(key)
+        origin = np.asarray(perceived_mm, float) if perceived_mm is not None else c.position(key)
         self.home[key] = origin.copy()
         self.tool_entry = None
         floor = -158.5 if key == "marker" and origin[2] < 0 else 127.5
@@ -468,7 +473,7 @@ class PrimitiveRuntime:
             not hit
             or not t.opposed
             or force[2] < 0.65 * weight(c, key)
-            or c.position(key)[2] - origin[2] < 40
+            or (not vision_only and c.position(key)[2] - origin[2] < 40)
         ):
             raise ValueError("LostContact · 未确认指尖承重")
         self.enter("Retreat")

@@ -220,6 +220,12 @@ class SimulationBackend:
     def control_info(self):
         return self._send("control_info")
 
+    def set_perception_mode(self, mode):
+        return self._send("set_perception_mode", mode)
+
+    def rearrange(self, key, dx_mm=0.0, dy_mm=0.0):
+        return self._send("rearrange", (key, float(dx_mm), float(dy_mm)))
+
     def metrics(self, clear=False):
         return self._send("metrics", clear)
 
