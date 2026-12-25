@@ -52,7 +52,7 @@ async fn socket(model: String, key: String, mut wire: Wire) {
         };
         if wire
             .incoming
-            .send(json!({"type":"connected","tools":wire.caps.names(),"capabilities":if wire.caps.bimanual{vec!["bimanual"]}else{vec![]}}))
+            .send(json!({"type":"connected","tools":wire.caps.names(),"capabilities":wire.caps.flags()}))
             .await
             .is_err()
         {
@@ -406,7 +406,7 @@ pub async fn serve() -> anyhow::Result<()> {
         if v["op"] == "live_providers" {
             let caps = capabilities(&v);
             emit(
-                json!({"type":"providers","v":1,"models":MODELS,"capabilities":if caps.bimanual{vec!["bimanual"]}else{vec![]},"tools":caps.names()}),
+                json!({"type":"providers","v":1,"models":MODELS,"capabilities":caps.flags(),"tools":caps.names()}),
             );
             continue;
         }

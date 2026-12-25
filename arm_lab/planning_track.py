@@ -71,9 +71,13 @@ class PlanningTrack(QWidget):
         op = (e.active_action or {}).get("op", "")
         g = frame.grasp
         owner = owner_label(g.owners)
+        primitive = frame.robot.get("primitive")
         if g.transfer_phase:
             title = HANDOFF_PHASES.get(g.transfer_phase, g.transfer_phase)
             text = ("暂停  " if e.paused else "") + title
+        elif primitive and primitive != "Ready":
+            text = f"{phase}  {op} · {primitive}" if op else f"{phase}  {primitive}"
         else:
             text = f"{phase}  {op}" + (f"  {e.progress:.0%}" if op else "")
-        self.motion.setText("›  " + text + (" · " + owner if owner else ""))
+        badges = [x for x in (owner, "左手支撑" if frame.robot.get("support") else "") if x]
+        self.motion.setText("›  " + text + (" · " + " / ".join(badges) if badges else ""))

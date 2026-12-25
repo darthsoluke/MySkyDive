@@ -1,0 +1,1402 @@
+[
+  {
+    "id": "retrieve-01",
+    "task": "retrieve",
+    "seed": 84620173,
+    "drawer_y_mm": -0.77233,
+    "handle_x_mm": 0.08497,
+    "marker_xy_mm": [
+      0.45502,
+      -0.54985
+    ],
+    "marker_yaw_deg": 0.29022,
+    "friction": 1.01391,
+    "rail": 0.99709,
+    "hinge": 0.98437,
+    "spring": 0.97418,
+    "dial": 0.98799,
+    "park": [
+      7.95898,
+      -7.18799,
+      -0.18232
+    ],
+    "occlusion_mm": 15.90119,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "retrieve-02",
+    "task": "retrieve",
+    "seed": 84628092,
+    "drawer_y_mm": -0.45645,
+    "handle_x_mm": 0.26305,
+    "marker_xy_mm": [
+      -0.73331,
+      0.71793
+    ],
+    "marker_yaw_deg": 0.16814,
+    "friction": 0.98693,
+    "rail": 1.02456,
+    "hinge": 1.0275,
+    "spring": 0.99594,
+    "dial": 1.01612,
+    "park": [
+      -6.34508,
+      0.31702,
+      0.06282
+    ],
+    "occlusion_mm": 16.645049999999998,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "retrieve-03",
+    "task": "retrieve",
+    "seed": 84636011,
+    "drawer_y_mm": 0.9478,
+    "handle_x_mm": 0.19508,
+    "marker_xy_mm": [
+      0.70342,
+      -1.25147
+    ],
+    "marker_yaw_deg": -0.37481,
+    "friction": 0.99301,
+    "rail": 0.98032,
+    "hinge": 0.96811,
+    "spring": 1.01971,
+    "dial": 0.99989,
+    "park": [
+      -9.58034,
+      1.08486,
+      -1.67257
+    ],
+    "occlusion_mm": 32.19022,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "retrieve-04",
+    "task": "retrieve",
+    "seed": 84643930,
+    "drawer_y_mm": 1.22171,
+    "handle_x_mm": 0.29134,
+    "marker_xy_mm": [
+      0.12734,
+      -1.23909
+    ],
+    "marker_yaw_deg": -0.19152,
+    "friction": 1.01583,
+    "rail": 1.0159,
+    "hinge": 1.03601,
+    "spring": 0.9702,
+    "dial": 1.00152,
+    "park": [
+      -4.81336,
+      5.46273,
+      0.09088
+    ],
+    "occlusion_mm": 15.57918,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "retrieve-05",
+    "task": "retrieve",
+    "seed": 84651849,
+    "drawer_y_mm": -0.49637,
+    "handle_x_mm": -0.25521,
+    "marker_xy_mm": [
+      -0.26647,
+      0.25089
+    ],
+    "marker_yaw_deg": 0.1825,
+    "friction": 0.98709,
+    "rail": 0.97596,
+    "hinge": 0.99658,
+    "spring": 1.01819,
+    "dial": 0.9853,
+    "park": [
+      4.24482,
+      5.14605,
+      -0.31437
+    ],
+    "occlusion_mm": 24.01445,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "retrieve-06",
+    "task": "retrieve",
+    "seed": 84659768,
+    "drawer_y_mm": -0.32003,
+    "handle_x_mm": 0.24292,
+    "marker_xy_mm": [
+      -0.03992,
+      1.18856
+    ],
+    "marker_yaw_deg": -0.50048,
+    "friction": 1.01473,
+    "rail": 0.99247,
+    "hinge": 0.99996,
+    "spring": 1.01271,
+    "dial": 1.00018,
+    "park": [
+      9.04061,
+      0.56704,
+      1.51024
+    ],
+    "occlusion_mm": 27.31603,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "retrieve-07",
+    "task": "retrieve",
+    "seed": 84667687,
+    "drawer_y_mm": -0.48976,
+    "handle_x_mm": -0.15698,
+    "marker_xy_mm": [
+      0.09733,
+      1.11432
+    ],
+    "marker_yaw_deg": -0.20809,
+    "friction": 1.01287,
+    "rail": 0.98656,
+    "hinge": 0.98357,
+    "spring": 1.01304,
+    "dial": 1.01058,
+    "park": [
+      3.16818,
+      4.37032,
+      1.51755
+    ],
+    "occlusion_mm": 26.13176,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "retrieve-08",
+    "task": "retrieve",
+    "seed": 84675606,
+    "drawer_y_mm": -0.62294,
+    "handle_x_mm": 0.31352,
+    "marker_xy_mm": [
+      -0.0131,
+      -0.37243
+    ],
+    "marker_yaw_deg": -0.08304,
+    "friction": 0.9971,
+    "rail": 0.97933,
+    "hinge": 1.0213700000000001,
+    "spring": 1.0105,
+    "dial": 1.01172,
+    "park": [
+      8.13269,
+      3.58804,
+      1.34194
+    ],
+    "occlusion_mm": 35.737,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "retrieve-09",
+    "task": "retrieve",
+    "seed": 84683525,
+    "drawer_y_mm": -0.42561,
+    "handle_x_mm": -0.0088,
+    "marker_xy_mm": [
+      0.32988,
+      -1.06467
+    ],
+    "marker_yaw_deg": -0.55743,
+    "friction": 1.00935,
+    "rail": 0.98735,
+    "hinge": 1.02105,
+    "spring": 0.98557,
+    "dial": 1.01117,
+    "park": [
+      1.67749,
+      5.48423,
+      0.19785
+    ],
+    "occlusion_mm": 24.04491,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "retrieve-10",
+    "task": "retrieve",
+    "seed": 84691444,
+    "drawer_y_mm": -0.39071,
+    "handle_x_mm": -0.21659,
+    "marker_xy_mm": [
+      -0.36761,
+      0.50091
+    ],
+    "marker_yaw_deg": 0.56459,
+    "friction": 0.98225,
+    "rail": 0.99751,
+    "hinge": 1.03844,
+    "spring": 0.98225,
+    "dial": 0.98937,
+    "park": [
+      -1.85645,
+      4.52781,
+      1.44871
+    ],
+    "occlusion_mm": 37.48923,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "drawer-01",
+    "task": "drawer",
+    "seed": 84699363,
+    "drawer_y_mm": 1.36806,
+    "handle_x_mm": -0.02311,
+    "marker_xy_mm": [
+      -0.02568,
+      -1.01723
+    ],
+    "marker_yaw_deg": -0.40548,
+    "friction": 1.0121,
+    "rail": 0.97094,
+    "hinge": 1.00657,
+    "spring": 0.98138,
+    "dial": 0.98512,
+    "park": [
+      -2.53744,
+      -7.85696,
+      -0.74097
+    ],
+    "occlusion_mm": 40.723240000000004,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "drawer-02",
+    "task": "drawer",
+    "seed": 84707282,
+    "drawer_y_mm": 1.03397,
+    "handle_x_mm": 0.23704,
+    "marker_xy_mm": [
+      -0.51232,
+      -0.4321
+    ],
+    "marker_yaw_deg": 0.45245,
+    "friction": 1.01149,
+    "rail": 0.96551,
+    "hinge": 0.99273,
+    "spring": 0.98262,
+    "dial": 0.99385,
+    "park": [
+      3.18184,
+      -5.24745,
+      -0.46332
+    ],
+    "occlusion_mm": 27.60789,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "drawer-03",
+    "task": "drawer",
+    "seed": 84715201,
+    "drawer_y_mm": 1.31988,
+    "handle_x_mm": 0.32247,
+    "marker_xy_mm": [
+      -0.61951,
+      -1.46787
+    ],
+    "marker_yaw_deg": -0.18839,
+    "friction": 0.98208,
+    "rail": 0.97353,
+    "hinge": 1.03909,
+    "spring": 0.9797,
+    "dial": 1.00456,
+    "park": [
+      3.58424,
+      4.71072,
+      1.13934
+    ],
+    "occlusion_mm": 21.88383,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "drawer-04",
+    "task": "drawer",
+    "seed": 84723120,
+    "drawer_y_mm": -0.00769,
+    "handle_x_mm": -0.16138,
+    "marker_xy_mm": [
+      -0.59404,
+      0.44529
+    ],
+    "marker_yaw_deg": 0.12155,
+    "friction": 1.01385,
+    "rail": 0.98284,
+    "hinge": 0.9848,
+    "spring": 0.99402,
+    "dial": 1.00402,
+    "park": [
+      0.10392,
+      7.96451,
+      0.67394
+    ],
+    "occlusion_mm": 39.53047,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "drawer-05",
+    "task": "drawer",
+    "seed": 84731039,
+    "drawer_y_mm": 1.40434,
+    "handle_x_mm": 0.056,
+    "marker_xy_mm": [
+      -0.52932,
+      1.38471
+    ],
+    "marker_yaw_deg": -0.04519,
+    "friction": 1.00448,
+    "rail": 1.02314,
+    "hinge": 1.00577,
+    "spring": 1.01732,
+    "dial": 0.98122,
+    "park": [
+      -9.5243,
+      -5.05638,
+      -0.37129
+    ],
+    "occlusion_mm": 34.595240000000004,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "drawer-06",
+    "task": "drawer",
+    "seed": 84738958,
+    "drawer_y_mm": -1.44402,
+    "handle_x_mm": 0.02665,
+    "marker_xy_mm": [
+      0.35574,
+      -0.2151
+    ],
+    "marker_yaw_deg": 0.17699,
+    "friction": 0.99351,
+    "rail": 0.97682,
+    "hinge": 1.00292,
+    "spring": 0.99778,
+    "dial": 0.99917,
+    "park": [
+      9.00985,
+      2.86772,
+      1.54516
+    ],
+    "occlusion_mm": 30.70073,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "drawer-07",
+    "task": "drawer",
+    "seed": 84746877,
+    "drawer_y_mm": 0.83867,
+    "handle_x_mm": 0.26085,
+    "marker_xy_mm": [
+      0.07742,
+      -1.02019
+    ],
+    "marker_yaw_deg": 0.24296,
+    "friction": 0.98458,
+    "rail": 1.01932,
+    "hinge": 0.97246,
+    "spring": 1.00725,
+    "dial": 0.99429,
+    "park": [
+      -4.1239,
+      -6.38016,
+      -1.38585
+    ],
+    "occlusion_mm": 21.78223,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "drawer-08",
+    "task": "drawer",
+    "seed": 84754796,
+    "drawer_y_mm": -1.15364,
+    "handle_x_mm": 0.24166,
+    "marker_xy_mm": [
+      0.14392,
+      -1.09845
+    ],
+    "marker_yaw_deg": 0.04985,
+    "friction": 0.99637,
+    "rail": 1.02383,
+    "hinge": 0.96394,
+    "spring": 0.99757,
+    "dial": 0.99929,
+    "park": [
+      1.25752,
+      -0.03173,
+      1.32369
+    ],
+    "occlusion_mm": 18.899079999999998,
+    "miss_mm": [
+      0,
+      0,
+      50
+    ]
+  },
+  {
+    "id": "door-01",
+    "task": "door",
+    "seed": 84762715,
+    "drawer_y_mm": -1.0328,
+    "handle_x_mm": 0.23329,
+    "marker_xy_mm": [
+      -0.57166,
+      -1.20341
+    ],
+    "marker_yaw_deg": -0.0118,
+    "friction": 1.01042,
+    "rail": 0.98854,
+    "hinge": 1.02149,
+    "spring": 0.97882,
+    "dial": 0.99118,
+    "park": [
+      -2.12605,
+      6.28916,
+      -1.51634
+    ],
+    "occlusion_mm": 30.83451,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "door-02",
+    "task": "door",
+    "seed": 84770634,
+    "drawer_y_mm": -0.08372,
+    "handle_x_mm": 0.29592,
+    "marker_xy_mm": [
+      -0.17013,
+      0.67808
+    ],
+    "marker_yaw_deg": -0.18527,
+    "friction": 0.98325,
+    "rail": 1.01944,
+    "hinge": 1.03232,
+    "spring": 0.99366,
+    "dial": 0.97596,
+    "park": [
+      -3.72343,
+      4.3294,
+      -0.15246
+    ],
+    "occlusion_mm": 14.66808,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "door-03",
+    "task": "door",
+    "seed": 84778553,
+    "drawer_y_mm": -0.22692,
+    "handle_x_mm": -0.34494,
+    "marker_xy_mm": [
+      0.237,
+      -0.69479
+    ],
+    "marker_yaw_deg": 0.43952,
+    "friction": 1.00238,
+    "rail": 0.97157,
+    "hinge": 0.96376,
+    "spring": 1.00463,
+    "dial": 1.00719,
+    "park": [
+      6.15209,
+      0.88,
+      -1.84475
+    ],
+    "occlusion_mm": 39.83806,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "door-04",
+    "task": "door",
+    "seed": 84786472,
+    "drawer_y_mm": 0.01347,
+    "handle_x_mm": -0.31796,
+    "marker_xy_mm": [
+      -0.18554,
+      1.46535
+    ],
+    "marker_yaw_deg": 0.19725,
+    "friction": 1.01793,
+    "rail": 1.02437,
+    "hinge": 1.01421,
+    "spring": 0.97195,
+    "dial": 1.02115,
+    "park": [
+      -3.32051,
+      6.90766,
+      -1.49576
+    ],
+    "occlusion_mm": 13.91555,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "door-05",
+    "task": "door",
+    "seed": 84794391,
+    "drawer_y_mm": 0.98403,
+    "handle_x_mm": -0.23426,
+    "marker_xy_mm": [
+      0.00284,
+      -0.04672
+    ],
+    "marker_yaw_deg": -0.0217,
+    "friction": 0.98572,
+    "rail": 0.98238,
+    "hinge": 0.98594,
+    "spring": 1.01229,
+    "dial": 1.00883,
+    "park": [
+      -6.39688,
+      5.15308,
+      0.64909
+    ],
+    "occlusion_mm": 28.72234,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "door-06",
+    "task": "door",
+    "seed": 84802310,
+    "drawer_y_mm": -0.88915,
+    "handle_x_mm": -0.25677,
+    "marker_xy_mm": [
+      -0.23691,
+      0.44672
+    ],
+    "marker_yaw_deg": -0.34732,
+    "friction": 0.98966,
+    "rail": 0.99474,
+    "hinge": 1.00025,
+    "spring": 1.00392,
+    "dial": 1.00702,
+    "park": [
+      9.03306,
+      3.65251,
+      -0.00595
+    ],
+    "occlusion_mm": 38.86895,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "button-01",
+    "task": "button",
+    "seed": 84810229,
+    "drawer_y_mm": -0.67961,
+    "handle_x_mm": -0.00307,
+    "marker_xy_mm": [
+      0.29781,
+      -0.88426
+    ],
+    "marker_yaw_deg": 0.03277,
+    "friction": 1.0089,
+    "rail": 0.99294,
+    "hinge": 1.03074,
+    "spring": 1.02096,
+    "dial": 0.99587,
+    "park": [
+      0.68195,
+      -1.29893,
+      -1.2874
+    ],
+    "occlusion_mm": 12.57925,
+    "miss_mm": [
+      40,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "button-02",
+    "task": "button",
+    "seed": 84818148,
+    "drawer_y_mm": -0.1124,
+    "handle_x_mm": -0.05347,
+    "marker_xy_mm": [
+      0.12955,
+      1.27259
+    ],
+    "marker_yaw_deg": -0.12863,
+    "friction": 1.01743,
+    "rail": 0.97929,
+    "hinge": 0.98676,
+    "spring": 1.00046,
+    "dial": 1.00854,
+    "park": [
+      -5.09184,
+      -0.81966,
+      -0.47096
+    ],
+    "occlusion_mm": 25.55367,
+    "miss_mm": [
+      40,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "button-03",
+    "task": "button",
+    "seed": 84826067,
+    "drawer_y_mm": 0.12226,
+    "handle_x_mm": 0.00631,
+    "marker_xy_mm": [
+      0.55137,
+      -0.52845
+    ],
+    "marker_yaw_deg": 0.3464,
+    "friction": 1.00051,
+    "rail": 1.0238,
+    "hinge": 0.96773,
+    "spring": 0.9954,
+    "dial": 0.98827,
+    "park": [
+      -3.26174,
+      -4.25244,
+      -0.33476
+    ],
+    "occlusion_mm": 11.97357,
+    "miss_mm": [
+      40,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "button-04",
+    "task": "button",
+    "seed": 84833986,
+    "drawer_y_mm": 0.66504,
+    "handle_x_mm": -0.11922,
+    "marker_xy_mm": [
+      0.69456,
+      -0.58715
+    ],
+    "marker_yaw_deg": -0.00879,
+    "friction": 1.01886,
+    "rail": 1.02279,
+    "hinge": 1.00168,
+    "spring": 0.97107,
+    "dial": 1.00818,
+    "park": [
+      -1.97111,
+      5.55455,
+      -0.5375
+    ],
+    "occlusion_mm": 25.82781,
+    "miss_mm": [
+      40,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "button-05",
+    "task": "button",
+    "seed": 84841905,
+    "drawer_y_mm": 0.67174,
+    "handle_x_mm": -0.03554,
+    "marker_xy_mm": [
+      -0.53714,
+      0.08372
+    ],
+    "marker_yaw_deg": -0.15545,
+    "friction": 0.9975,
+    "rail": 1.01903,
+    "hinge": 0.9625900000000001,
+    "spring": 0.97694,
+    "dial": 1.02283,
+    "park": [
+      -0.53358,
+      0.98501,
+      -0.74142
+    ],
+    "occlusion_mm": 26.77734,
+    "miss_mm": [
+      40,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "button-06",
+    "task": "button",
+    "seed": 84849824,
+    "drawer_y_mm": 1.23345,
+    "handle_x_mm": -0.09958,
+    "marker_xy_mm": [
+      -0.25997,
+      -1.04471
+    ],
+    "marker_yaw_deg": -0.0354,
+    "friction": 1.01116,
+    "rail": 0.99706,
+    "hinge": 0.97565,
+    "spring": 1.02679,
+    "dial": 0.97798,
+    "park": [
+      -7.75239,
+      0.89403,
+      -1.46718
+    ],
+    "occlusion_mm": 37.20824,
+    "miss_mm": [
+      40,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "button-07",
+    "task": "button",
+    "seed": 84857743,
+    "drawer_y_mm": -0.81894,
+    "handle_x_mm": -0.06816,
+    "marker_xy_mm": [
+      0.3486,
+      -0.63049
+    ],
+    "marker_yaw_deg": 0.58683,
+    "friction": 1.00509,
+    "rail": 1.00504,
+    "hinge": 0.96491,
+    "spring": 0.99955,
+    "dial": 1.00088,
+    "park": [
+      2.73998,
+      2.61568,
+      -1.66783
+    ],
+    "occlusion_mm": 40.85995,
+    "miss_mm": [
+      40,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "button-08",
+    "task": "button",
+    "seed": 84865662,
+    "drawer_y_mm": 0.7064,
+    "handle_x_mm": -0.2449,
+    "marker_xy_mm": [
+      0.73653,
+      -0.80687
+    ],
+    "marker_yaw_deg": -0.48832,
+    "friction": 0.98552,
+    "rail": 0.99301,
+    "hinge": 1.03405,
+    "spring": 0.98932,
+    "dial": 0.98537,
+    "park": [
+      -5.98306,
+      5.87253,
+      -0.05642
+    ],
+    "occlusion_mm": 13.84669,
+    "miss_mm": [
+      40,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "dial-01",
+    "task": "dial",
+    "seed": 84873581,
+    "drawer_y_mm": -0.47191,
+    "handle_x_mm": 0.29542,
+    "marker_xy_mm": [
+      -0.41829,
+      1.42908
+    ],
+    "marker_yaw_deg": -0.2247,
+    "friction": 1.00741,
+    "rail": 0.98932,
+    "hinge": 1.03862,
+    "spring": 1.01077,
+    "dial": 0.99608,
+    "park": [
+      -8.12867,
+      -7.09425,
+      -1.72347
+    ],
+    "occlusion_mm": 21.22109,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "dial-02",
+    "task": "dial",
+    "seed": 84881500,
+    "drawer_y_mm": -0.14366,
+    "handle_x_mm": 0.2226,
+    "marker_xy_mm": [
+      0.14567,
+      0.00936
+    ],
+    "marker_yaw_deg": 0.31978,
+    "friction": 1.00466,
+    "rail": 0.98031,
+    "hinge": 0.97924,
+    "spring": 1.00678,
+    "dial": 0.98307,
+    "park": [
+      -8.159,
+      6.76339,
+      -0.97141
+    ],
+    "occlusion_mm": 36.35822,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "dial-03",
+    "task": "dial",
+    "seed": 84889419,
+    "drawer_y_mm": -1.49736,
+    "handle_x_mm": -0.13478,
+    "marker_xy_mm": [
+      0.39438,
+      0.87543
+    ],
+    "marker_yaw_deg": 0.08601,
+    "friction": 1.01734,
+    "rail": 0.97218,
+    "hinge": 1.02138,
+    "spring": 0.97535,
+    "dial": 0.99933,
+    "park": [
+      -1.9455,
+      -0.70307,
+      -1.84
+    ],
+    "occlusion_mm": 38.07155,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "dial-04",
+    "task": "dial",
+    "seed": 84897338,
+    "drawer_y_mm": 0.19718,
+    "handle_x_mm": -0.09126,
+    "marker_xy_mm": [
+      -0.59951,
+      -1.11332
+    ],
+    "marker_yaw_deg": -0.36494,
+    "friction": 1.00006,
+    "rail": 0.9898,
+    "hinge": 0.99225,
+    "spring": 0.99187,
+    "dial": 0.97863,
+    "park": [
+      0.16675,
+      -7.76913,
+      -1.85226
+    ],
+    "occlusion_mm": 36.36542,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "dial-05",
+    "task": "dial",
+    "seed": 84905257,
+    "drawer_y_mm": 0.20822,
+    "handle_x_mm": -0.00201,
+    "marker_xy_mm": [
+      -0.04828,
+      -0.2561
+    ],
+    "marker_yaw_deg": -0.26767,
+    "friction": 1.01508,
+    "rail": 0.97597,
+    "hinge": 1.02447,
+    "spring": 0.99037,
+    "dial": 1.00071,
+    "park": [
+      5.75832,
+      -5.993,
+      1.69022
+    ],
+    "occlusion_mm": 12.73697,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "dial-06",
+    "task": "dial",
+    "seed": 84913176,
+    "drawer_y_mm": -0.9006,
+    "handle_x_mm": -0.30576,
+    "marker_xy_mm": [
+      -0.10425,
+      0.61067
+    ],
+    "marker_yaw_deg": 0.30563,
+    "friction": 0.99611,
+    "rail": 1.01213,
+    "hinge": 0.97785,
+    "spring": 0.97246,
+    "dial": 0.98747,
+    "park": [
+      -8.35126,
+      4.68697,
+      -0.93657
+    ],
+    "occlusion_mm": 40.770179999999996,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "trolley-01",
+    "task": "trolley",
+    "seed": 84921095,
+    "drawer_y_mm": -0.8948,
+    "handle_x_mm": -0.06532,
+    "marker_xy_mm": [
+      -0.5788,
+      -0.56712
+    ],
+    "marker_yaw_deg": 0.06847,
+    "friction": 0.98716,
+    "rail": 1.00789,
+    "hinge": 1.0376,
+    "spring": 0.97534,
+    "dial": 0.99392,
+    "park": [
+      6.95098,
+      -5.24381,
+      -0.26167
+    ],
+    "occlusion_mm": 12.33607,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "trolley-02",
+    "task": "trolley",
+    "seed": 84929014,
+    "drawer_y_mm": 0.87339,
+    "handle_x_mm": -0.164,
+    "marker_xy_mm": [
+      -0.38261,
+      -0.34459
+    ],
+    "marker_yaw_deg": -0.01516,
+    "friction": 1.01518,
+    "rail": 1.01572,
+    "hinge": 1.01858,
+    "spring": 0.97519,
+    "dial": 0.98937,
+    "park": [
+      -7.99818,
+      6.38805,
+      -0.28231
+    ],
+    "occlusion_mm": 37.658519999999996,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "trolley-03",
+    "task": "trolley",
+    "seed": 84936933,
+    "drawer_y_mm": -0.92865,
+    "handle_x_mm": -0.1956,
+    "marker_xy_mm": [
+      0.568,
+      -0.03655
+    ],
+    "marker_yaw_deg": 0.30679,
+    "friction": 0.99466,
+    "rail": 0.97296,
+    "hinge": 1.03313,
+    "spring": 1.00029,
+    "dial": 0.98141,
+    "park": [
+      -3.21287,
+      6.13449,
+      0.07521
+    ],
+    "occlusion_mm": 31.588250000000002,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "trolley-04",
+    "task": "trolley",
+    "seed": 84944852,
+    "drawer_y_mm": 1.22561,
+    "handle_x_mm": 0.31145,
+    "marker_xy_mm": [
+      -0.40431,
+      -0.62542
+    ],
+    "marker_yaw_deg": 0.5952,
+    "friction": 0.99934,
+    "rail": 1.0224,
+    "hinge": 0.97592,
+    "spring": 1.01599,
+    "dial": 1.01746,
+    "park": [
+      -7.28035,
+      -5.46408,
+      1.64959
+    ],
+    "occlusion_mm": 13.2045,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "trolley-05",
+    "task": "trolley",
+    "seed": 84952771,
+    "drawer_y_mm": -0.53044,
+    "handle_x_mm": -0.29983,
+    "marker_xy_mm": [
+      0.09251,
+      -1.40219
+    ],
+    "marker_yaw_deg": 0.52983,
+    "friction": 1.01646,
+    "rail": 0.99153,
+    "hinge": 1.01491,
+    "spring": 0.99041,
+    "dial": 0.99823,
+    "park": [
+      -7.66191,
+      6.10181,
+      0.64486
+    ],
+    "occlusion_mm": 22.00723,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "trolley-06",
+    "task": "trolley",
+    "seed": 84960690,
+    "drawer_y_mm": 1.31083,
+    "handle_x_mm": 0.22695,
+    "marker_xy_mm": [
+      -0.48837,
+      0.72512
+    ],
+    "marker_yaw_deg": 0.285,
+    "friction": 1.01041,
+    "rail": 1.00392,
+    "hinge": 1.03769,
+    "spring": 0.98508,
+    "dial": 0.97691,
+    "park": [
+      9.55661,
+      6.31865,
+      -1.62492
+    ],
+    "occlusion_mm": 17.72542,
+    "miss_mm": [
+      0,
+      0,
+      60
+    ]
+  },
+  {
+    "id": "tool-01",
+    "task": "tool",
+    "seed": 84968609,
+    "drawer_y_mm": -0.64748,
+    "handle_x_mm": 0.18433,
+    "marker_xy_mm": [
+      -0.39322,
+      -1.40877
+    ],
+    "marker_yaw_deg": -0.20542,
+    "friction": 1.01214,
+    "rail": 1.00831,
+    "hinge": 0.96652,
+    "spring": 0.98262,
+    "dial": 1.01977,
+    "park": [
+      -0.08418,
+      7.59859,
+      0.92686
+    ],
+    "occlusion_mm": 32.43553,
+    "miss_mm": [
+      40,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "tool-02",
+    "task": "tool",
+    "seed": 84976528,
+    "drawer_y_mm": -1.32223,
+    "handle_x_mm": 0.13887,
+    "marker_xy_mm": [
+      0.17189,
+      0.83927
+    ],
+    "marker_yaw_deg": -0.41661,
+    "friction": 0.98123,
+    "rail": 0.9775,
+    "hinge": 0.96823,
+    "spring": 0.9801,
+    "dial": 0.99581,
+    "park": [
+      -6.16176,
+      2.6495,
+      0.24593
+    ],
+    "occlusion_mm": 22.73256,
+    "miss_mm": [
+      40,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "tool-03",
+    "task": "tool",
+    "seed": 84984447,
+    "drawer_y_mm": -0.16571,
+    "handle_x_mm": 0.22701,
+    "marker_xy_mm": [
+      -0.42787,
+      -0.82959
+    ],
+    "marker_yaw_deg": -0.51136,
+    "friction": 0.98932,
+    "rail": 0.97831,
+    "hinge": 1.00146,
+    "spring": 0.97008,
+    "dial": 0.99007,
+    "park": [
+      0.75244,
+      2.27565,
+      0.77397
+    ],
+    "occlusion_mm": 40.64563,
+    "miss_mm": [
+      40,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "tool-04",
+    "task": "tool",
+    "seed": 84992366,
+    "drawer_y_mm": 0.32086,
+    "handle_x_mm": -0.32224,
+    "marker_xy_mm": [
+      -0.15116,
+      -1.10644
+    ],
+    "marker_yaw_deg": 0.00504,
+    "friction": 0.98407,
+    "rail": 0.98032,
+    "hinge": 1.02556,
+    "spring": 1.00862,
+    "dial": 0.99044,
+    "park": [
+      2.10615,
+      -1.88945,
+      -1.62533
+    ],
+    "occlusion_mm": 27.46137,
+    "miss_mm": [
+      40,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "tool-05",
+    "task": "tool",
+    "seed": 85000285,
+    "drawer_y_mm": 0.30598,
+    "handle_x_mm": 0.13869,
+    "marker_xy_mm": [
+      0.21245,
+      -1.26728
+    ],
+    "marker_yaw_deg": -0.22691,
+    "friction": 1.01741,
+    "rail": 1.01639,
+    "hinge": 0.98974,
+    "spring": 1.02222,
+    "dial": 1.01008,
+    "park": [
+      -5.34022,
+      -1.61124,
+      1.08297
+    ],
+    "occlusion_mm": 32.34691,
+    "miss_mm": [
+      40,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "tool-06",
+    "task": "tool",
+    "seed": 85008204,
+    "drawer_y_mm": 0.07702,
+    "handle_x_mm": 0.33986,
+    "marker_xy_mm": [
+      0.46213,
+      -1.35644
+    ],
+    "marker_yaw_deg": -0.47784,
+    "friction": 0.99598,
+    "rail": 1.0158,
+    "hinge": 1.00642,
+    "spring": 0.98642,
+    "dial": 0.99114,
+    "park": [
+      0.72282,
+      -3.55557,
+      -0.30409
+    ],
+    "occlusion_mm": 35.39183,
+    "miss_mm": [
+      40,
+      0,
+      0
+    ]
+  }
+]

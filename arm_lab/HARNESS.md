@@ -78,3 +78,7 @@ M3 缓存静态目录与魔方色块，动态状态按最新采样更新。常�
 ## M4 实时机器人控制
 
 运行 [实时协议](LIVE_PROTOCOL.md) 中的离线套件。检查版本失效、重复调用、打断与重连。五幕用例用确定性工具调用驱动 C 与 D，深度规划器为测试替身。急停计时从 C 收到命令开始，不包含语音识别和网络延迟。共享 CI 只放宽渲染时间、帧率和帧龄门槛，本地默认保留严格断言。
+
+## M6 因果物理与 50 场景反事实评测
+
+详见 [PHYSICS.md](PHYSICS.md)。运行 `python arm_lab/test_physical_scenarios.py`（50 组随机化正例 + 50 组配对反例，要求 50/50 通过、0/50 误触发，且关闭抽屉不泄露内部遮挡物）与 `python arm_lab/test_live_primitives.py`（验证编译后的 `myskydive` 11/13/19/21 工具协商与实时原语中断）。500 Hz 原生核差分检验命令为 `python arm_lab/test_control_fast.py`。

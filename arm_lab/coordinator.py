@@ -79,13 +79,23 @@ class Coordinator:
         self.spec = None
         self.staged = False
 
-    def live_correction(self):
+    def live_primitive(self,frame,action,live_id):
+        if frame.robot["busy"] or frame.execution.paused:
+            raise ValueError("请先暂停当前动作并重新观察")
+        epoch=max(frame.epoch,self.epoch)+1
+        guard=(frame.session_id,frame.epoch,frame.execution.action_id,frame.grasp.revision,frame.robot["mechanism_revision"],frame.robot["drawer_inspected"])
+        cmd=ExecutionCommand((action,),epoch,live_id,frame.execution.action_id+1,live_guard=guard)
+        result=self.backend.submit(cmd)
+        if not result.accepted:raise ValueError(result.reason)
+        return self.live_correction(epoch)
+
+    def live_correction(self,epoch=None):
         self.invalidate("实时纠偏", True)
         self.planner.cancel_epoch(self.epoch)
         self.requests.clear()
         self.deferred = None
         self.appended = False
-        self.epoch = max(self.backend.epoch, self.epoch) + 1
+        self.epoch = epoch if epoch is not None else max(self.backend.epoch, self.epoch) + 1
         self.track("实时纠偏", False)
         return self.epoch
 

@@ -163,6 +163,10 @@ class PrimitiveRuntime:
             if op == "navigate":
                 yield from dock(c, key)
             elif op == "inspect":
+                if key==DRAWER:
+                    if c.mechanisms.drawer.qpos[0]<.240:
+                        raise ValueError("Reobserve · 抽屉未充分打开")
+                    c.inspected_drawer=float(c.mechanisms.drawer.qpos[0])
                 self.last["contents"] = contents(c, key)
             elif op == "pick":
                 yield from self.pick(key)

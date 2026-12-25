@@ -8,6 +8,7 @@ from uuid import uuid4
 from coordinator import HumanIntent
 from intent_arbiter import ActionEnvelope, CommandSource, resources
 from observation import thaw
+from physical_context import hidden_ids, summary
 
 FIELDS = {
     "observe": set(),
@@ -21,6 +22,14 @@ FIELDS = {
     "hold": set(),
     "cancel_action": set(),
     "amend": {"delta_position_mm", "speed_scale", "reference_frame"},
+}
+PHYSICAL_FIELDS={
+ "approach_contact":{"part","direction","target_mm","speed_mm_s","force_n","limit_n","offset_mm"},
+ "compliant_move":{"part","direction","tangent","target_mm","distance_mm","speed_mm_s","force_n","limit_n","offset_mm"},
+ "apply_wrench":{"part","direction","target_mm","force_n","torque_nm","speed_mm_s","limit_n","offset_mm"},
+ "slide":{"action","part","distance_mm","speed_mm_s","limit_n","offset_mm"},
+ "rotate":{"action","part","angle_deg","speed_mm_s","limit_n","offset_mm"},
+ "insert":{"target","target_mm"},"support":{"action"},"tool_use":{"target","offset_mm","limit_n"},
 }
 POSE = {"arm", "x", "y", "z", "roll", "pitch", "yaw", "duration"}
 BIMANUAL_FIELDS = (
@@ -45,6 +54,7 @@ class LiveContext:
         self.key = None
         self.connected = False
         self.bimanual = False
+        self.physical_ops=False
         self.seen = deque(maxlen=2048)
         self.owned = None
         self.arm_revisions = {}
@@ -54,6 +64,7 @@ class LiveContext:
             return False
         self.generation = generation
         self.bimanual = "bimanual" in capabilities
+        self.physical_ops="physical_ops" in capabilities
         self.connected = True
         self.key = None
         self.seen.clear()
@@ -71,7 +82,7 @@ class LiveContext:
         self.arm_revisions.clear()
         if self.owned:
             f = self.backend.latest()
-            if self.owned == (f.epoch, f.execution.action_id) and f.robot["busy"]:
+            if self.owned == (f.epoch, f.execution.action_id) and (f.robot["busy"] or f.robot.get("support")):
                 self.backend.steer(self.envelope(f, {"op": "hold"}))
             self.owned = None
 
@@ -90,6 +101,7 @@ class LiveContext:
             f.revisions.get("grasp", 0),
             f.revisions.get("left_arm", 0),
             f.revisions.get("right_arm", 0),
+            (f.robot.get("primitive"),f.robot.get("mechanism_revision"),f.robot.get("drawer_inspected"), f.robot.get("support")) if self.physical_ops else None,
             f.grasp.revision if self.bimanual else f.robot.get("handoff", {}).get("revision", 0),
         )
 
@@ -131,6 +143,9 @@ class LiveContext:
                 handoff=thaw(f.robot["handoff"]),
                 grasp_revision=f.grasp.revision,
             )
+        if self.physical_ops:
+            info.update(summary(f.robot,f.objects))
+            info["error"]=f.execution.error
         return info
 
     @staticmethod
@@ -143,6 +158,11 @@ class LiveContext:
         )
         from skill_runtime import SkillRuntime
 
+        if op in ("hold","cancel","amend","slow") and (f.execution.active_action or {}).get("op") in PHYSICAL_FIELDS:
+            active=f.execution.active_action
+            if active["op"]=="support":locks=()
+            elif active["op"] not in ("insert","tool_use"):
+                locks=("right_arm","right_hand") if f.robot.get("support") else ("base","torso","right_arm","right_hand","left_arm","left_hand")
         return ActionEnvelope.create(
             action,
             f.session_id,
@@ -173,6 +193,17 @@ class LiveContext:
             raise ValueError("机器人状态已变化")
         name, args = msg["name"], msg["arguments"]
         fields = BIMANUAL_FIELDS if self.bimanual else FIELDS
+        if self.physical_ops and name in PHYSICAL_FIELDS:
+            if not isinstance(args,dict) or not args.keys()<=PHYSICAL_FIELDS[name]|{"object","arm"} or not args.get("object"):
+                raise ValueError("物理工具参数无效")
+            hidden=hidden_ids(f.robot,f.objects)
+            if args["object"] in hidden or args.get("target") in hidden:
+                raise ValueError("需要打开并观察抽屉")
+            epoch=self.coordinator.live_primitive(f,dict(args,op=name),self.live_id)
+            self.corrected(epoch)
+            now=self.backend.latest()
+            self.owned=(now.epoch,now.execution.action_id)
+            return {"accepted":True,"phase":now.robot["primitive"]}
         if name not in fields or not isinstance(args, dict) or not args.keys() <= fields[name]:
             raise ValueError("工具参数无效")
         if "arm" in args and args["arm"] not in ("left", "right"):

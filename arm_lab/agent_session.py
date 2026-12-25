@@ -5,6 +5,8 @@ import time
 from io import BytesIO
 from uuid import uuid4
 
+from articulated import DRAWER
+from physical_context import hidden_ids, model_state, redact
 from PIL import Image
 
 
@@ -37,7 +39,7 @@ class Session:
             dex.pop("history")
             dex.pop("events")
             dex.update(cell.cube_forecast())
-        return state
+        return model_state(state)
 
     def request(self, view, history, head=None):
         buf = BytesIO()
@@ -49,6 +51,7 @@ class Session:
             image = Image.fromarray(view.rgba).convert("RGB").resize((1008, 630))
         image.save(buf, "JPEG", quality=86)
         catalog = view.catalog()
+        hidden=hidden_ids(view.cell.state(),catalog.values())
         state = self.observation(view.cell)
         relevant = {
             self.selected,
@@ -64,6 +67,11 @@ class Session:
             relevant.update((step["action"].get("object"), step["action"].get("target")))
         objects = []
         for key, o in catalog.items():
+            if key in hidden:continue
+            if key==DRAWER and DRAWER in state.get('mechanisms',{}):o={**o,'mechanism':state['mechanisms'][DRAWER]}
+            if o.get("physical"):
+                objects.append(o)
+                continue
             if (
                 state["dex"]["mode"]
                 and key not in relevant
@@ -124,6 +132,9 @@ class Session:
                 "steps": self.steps,
                 "last_action": self.steps[-1]["action"] if self.steps else None,
             }
+        if hidden:
+            for k in ("objects","observed","state","previous","selected","feedback","interjection"):
+                if k in payload:payload[k]=redact(payload[k],hidden)
         return payload
 
     def record(self, cell, run):
@@ -142,6 +153,8 @@ class Session:
                 "base": state["base_center_mm"],
                 "results": state["results"][detail["start_reading"] :],
             }
+            if state.get("contact_result") and state["contact_result"].get("op")==detail["action"]["op"]:
+                outcome["contact_result"]=model_state(state)["contact_result"]
             if state["route_mm"]:
                 outcome["route_mm"] = state["route_mm"]
             if detail["action"]["op"] == "handoff":

@@ -849,6 +849,18 @@ class Lab(QMainWindow):
         for event in self.cell.poll_events():
             if event.kind == "handoff":
                 self.trace.handoff(event.detail["phase"], self.cell.frame)
+            if event.kind == "contact_verified":
+                self.trace.contact_evidence(event.detail)
+            if event.kind == "primitive" and event.detail.get("stage") in (
+                "Blocked",
+                "LostContact",
+                "Reobserve",
+                "Fault",
+            ):
+                self.trace.add(
+                    "原语",
+                    f"{event.detail.get('object', '')} · {event.detail['stage']}",
+                )
             if event.kind in ("release_denied", "tracking_lost"):
                 self.trace.add("拒绝", event.detail.get("reason", "目标丢失，制动并重新观察"))
             self.coordinator.on_execution_event(event)
@@ -1013,6 +1025,8 @@ class Lab(QMainWindow):
         for action in plan:
             if action["op"] == "inspect":
                 self.select(action["object"])
+                if action["object"] in ("dry_bench_4_top", "oven_2_door", "trolley", "button", "dial"):
+                    tasks.append(action)
             else:
                 tasks.append(action)
         if (

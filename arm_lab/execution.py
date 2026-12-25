@@ -33,6 +33,7 @@ class ExecutionCommand:
     epoch: int
     session_id: str = "local"
     action_id: int = 1
+    live_guard: tuple | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +103,11 @@ class Execution:
         return events
 
     def submit(self, cmd, *, source=None):
+        if cmd.live_guard is not None:
+            expected=(self.session_id,self.epoch,self.action_id,self.gripper.revision,self.mechanisms.mechanism_revision,self.inspected_drawer is not None)
+            if cmd.live_guard!=expected or len(cmd.plan)!=1:
+                return CommitResult(False,"实时物理上下文已过期")
+            source=CommandSource.SKILL
         if (
             self.busy
             or cmd.epoch <= self._halt_epoch

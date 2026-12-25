@@ -137,10 +137,7 @@ async fn exercise(model: Model, caps: Capabilities) {
             Model::Gemini => &setup["setup"]["tools"][0]["functionDeclarations"],
             Model::Duplex => &setup["tools"],
         };
-        assert_eq!(
-            declarations.as_array().unwrap().len(),
-            if caps.bimanual { 13 } else { 11 }
-        );
+        assert_eq!(declarations.as_array().unwrap().len(), caps.names().len());
         let reach = &declarations[3]["parameters"]["properties"];
         assert_eq!(reach["arm"].is_object(), caps.bimanual);
         let ready = match model {
@@ -162,8 +159,16 @@ async fn exercise(model: Model, caps: Capabilities) {
         for i in 0..100 {
             assert!(receive!().to_string().contains("pcm"));
             let id = i.to_string();
-            let name = if caps.bimanual { "handoff" } else { "slow" };
-            let args = if caps.bimanual {
+            let name = if caps.physical_ops {
+                "slide"
+            } else if caps.bimanual {
+                "handoff"
+            } else {
+                "slow"
+            };
+            let args = if caps.physical_ops {
+                json!({"context_version":i,"object":"dry_bench_4_top","action":"open"})
+            } else if caps.bimanual {
                 json!({"context_version":i,"object":"jar","from":"left","to":"right"})
             } else {
                 json!({"context_version":i,"speed_scale":0.4})
@@ -206,7 +211,16 @@ async fn exercise(model: Model, caps: Capabilities) {
         let tool = session.recv().await.unwrap();
         assert_eq!(tool["type"], "tool_call");
         assert_eq!(tool["context_version"], i);
-        assert_eq!(tool["name"], if caps.bimanual { "handoff" } else { "slow" });
+        assert_eq!(
+            tool["name"],
+            if caps.physical_ops {
+                "slide"
+            } else if caps.bimanual {
+                "handoff"
+            } else {
+                "slow"
+            }
+        );
         session.send(json!({"op":"live_tool_result","call_id":tool["call_id"],"name":tool["name"],"result":{"accepted":true}})).await.unwrap();
         assert_eq!(session.recv().await.unwrap()["type"], "interrupted");
         session
@@ -246,7 +260,10 @@ async fn openai_loopback() {
 
 #[tokio::test]
 async fn bimanual_negotiation_all_models() {
-    let enabled = Capabilities { bimanual: true };
+    let enabled = Capabilities {
+        bimanual: true,
+        physical_ops: false,
+    };
     timeout(Duration::from_secs(15), async {
         tokio::join!(
             exercise(Model::OpenAi, enabled),
@@ -256,4 +273,24 @@ async fn bimanual_negotiation_all_models() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn physical_models() {
+    for bimanual in [false, true] {
+        let caps = Capabilities {
+            bimanual,
+            physical_ops: true,
+        };
+        assert_eq!(caps.names().len(), if bimanual { 21 } else { 19 });
+        timeout(Duration::from_secs(20), async {
+            tokio::join!(
+                exercise(Model::OpenAi, caps),
+                exercise(Model::Gemini, caps),
+                exercise(Model::Duplex, caps)
+            );
+        })
+        .await
+        .unwrap();
+    }
 }

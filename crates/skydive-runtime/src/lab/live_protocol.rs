@@ -34,6 +34,9 @@ pub(super) fn sensitive(v: &Value) -> bool {
 }
 pub fn capabilities(v: &Value) -> Capabilities {
     Capabilities {
+        physical_ops: v["capabilities"]
+            .as_array()
+            .is_some_and(|xs| xs.iter().any(|x| x == "physical_ops")),
         bimanual: v["capabilities"]
             .as_array()
             .is_some_and(|xs| xs.iter().any(|x| x == "bimanual")),
@@ -72,7 +75,10 @@ pub fn parse(line: &str) -> Option<Value> {
     }
     if let Some(list) = v.get("capabilities") {
         if !matches!(v["op"].as_str(), Some("live_providers" | "live_open"))
-            || !list.as_array()?.iter().all(|x| x == "bimanual")
+            || !list
+                .as_array()?
+                .iter()
+                .all(|x| x == "bimanual" || x == "physical_ops")
         {
             return None;
         }

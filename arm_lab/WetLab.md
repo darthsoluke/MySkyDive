@@ -75,6 +75,8 @@ Windows 独立 DXR 光追以 1920 × 1200 渲染，包含软阴影、间接光�
 
 机器人来自智元 AgiBot / agibot-world 的 [GenieSimAssets G1_120s](https://huggingface.co/datasets/agibot-world/GenieSimAssets/tree/main/robot/G1_120s)。将原始 USD 转为局部网格、调整坐标和材质并安装 [Sharpa Wave W01](https://github.com/sharpa-robotics/sharpa-urdf-usd-xml) 双手（Apache 2.0）。G1 模型和模型改编部分采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)，要求署名、非商业使用、相同方式共享，附 LICENSE-GenieSimAssets.txt。
 
-## M4 实时机器人控制
+## M4–M6 实时控制与因果物理操作
 
-开启「语音」会启动独立的实时进程和仿真传感器，并向选中的实时服务发送麦克风音频和头部 JPEG。关闭开关释放设备。实时模型和深度规划模型分开选择。Esc 立即停止，默认没有离线声学识别权重。参见 [实时协议](LIVE_PROTOCOL.md)。
+开启「语音」会启动独立的实时进程和仿真传感器，并向选中的实时服务发送麦克风音频和头部 JPEG。关闭开关释放设备。实时模型和深度规划模型分开选择。Esc 立即停止，默认没有离线声学识别权重。参见 [实时协议](LIVE_PROTOCOL.md) 与 [因果物理世界](PHYSICS.md)。
+
+干燥台包含 20 件真实自由刚体与 5 类纯被动关节机构（抽屉、烘箱门、弹簧按钮、阻尼旋钮、四轮转运车），支持 8 种可组合物理原语与工具传力操作；执行记录会展示真实接触峰值力、承托力与机构行程。真机 `RobotIO` 始终保持只读。

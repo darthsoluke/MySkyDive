@@ -53,8 +53,11 @@ def move(x, y, z):
 class WetPlant:
     pack_poses = staticmethod(G1.pack_poses)
 
+    def load_model(self):
+        return mj.MjModel.from_xml_path(str(Path(__file__).with_name(self.model)))
+
     def __init__(self):
-        self.m = mj.MjModel.from_xml_path(str(Path(__file__).with_name(self.model)))
+        self.m=self.load_model()
         self.d = mj.MjData(self.m)
         self._tcp_site = self.d.site("tcp")
         self.jmap = RobotJointMap.build(self.m)
@@ -144,6 +147,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
 
         self.primitive = PrimitiveRuntime(self)
         self.support = None
+        self.inspected_drawer=None
         self.update_obstacles()
         self.collision = CollisionGuard(self)
         self.wbc = WholeBodyController(self)
@@ -349,7 +353,9 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             "handoff": self.handoff_state(grasp),
             "grasp_revision": self.gripper.revision,
             "mechanisms": self.mechanisms.observe(self),
+            "drawer_inspected": self.inspected_drawer is not None,
             "primitive": self.primitive.stage,
+            "failure":self.error,
             "support": "left" if self.support is not None else None,
             "contact_result": self.primitive.last.copy(),
             "mechanism_revision": self.mechanisms.mechanism_revision,
@@ -908,6 +914,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             if self.collision.allowed:
                 self.collision.validate_contacts(self)
             if self.mechanisms.update(self):
+                if self.inspected_drawer is not None and abs(self.mechanisms.drawer.qpos[0]-self.inspected_drawer)>.005:self.inspected_drawer=None
                 self.update_obstacles()
             np.subtract(self.body_axes, old_body, out=self._delta_body)
             np.subtract(self.d.ctrl, self._old_ctrl, out=self._delta_ctrl)

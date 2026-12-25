@@ -118,3 +118,20 @@ fn bimanual_capability_is_explicit_and_session_scoped() {
     let mut invalid = json!({"name":"handoff","call_id":"bad","arguments":{"object":"jar","from":"left","to":"left","context_version":0}});
     assert!(extended.start(&mut invalid, &state).is_none());
 }
+
+#[test]
+fn physical_negotiation() {
+    for (flags, count) in [
+        (json!([]), 11),
+        (json!(["bimanual"]), 13),
+        (json!(["physical_ops"]), 19),
+        (json!(["bimanual", "physical_ops"]), 21),
+    ] {
+        let req = parse(&json!({"op":"live_providers","capabilities":flags}).to_string()).unwrap();
+        let caps = capabilities(&req);
+        assert_eq!(caps.names().len(), count);
+        let mut r = Registry::new(caps);
+        let mut call = json!({"name":"slide","call_id":"one","arguments":{"context_version":0,"object":"dry_bench_4_top","action":"open"}});
+        assert_eq!(r.start(&mut call, &stamp(&req)).is_some(), count >= 19);
+    }
+}

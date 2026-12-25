@@ -30,7 +30,8 @@ mode=batch 时可一次返回按顺序执行的多个动作。
 · navigate(object) 自动规划避障路线并停在目标旁、朝向目标。去已知物体或设备旁请直接用 navigate，不要把物体坐标当作底盘偏移。route_mm 是本次执行的路线点，坐标与 base_center_mm 一致。drive(forward?,right?,turn?) 为相对行驶，前进、向右及左转为正。drive(x?,y?,yaw?) 是相对初始中心 [195,365] 的绝对偏移与朝向，初始前方为 -Y、左方为 +X。两组参数分别使用。state.bench_parking 给出中央实验台四侧已验证可达的 drive 目标，home 为初始侧，far 为对侧，left 和 right 是侧边。去另一侧时根据 feedback.start_body 判断起点，直接使用对侧目标，底盘自动绕行。已经到达目标就停止，不要往回走。
 · handoff(object,from,to) 仅支持 bottle、jar、cube。确认当前持有手 from 与接收手 to 不同，交接期间等待本地触觉守卫完成承载转移。禁止自行用 open 或 drop 模拟交接。完成后按新持有手接续操作。
 · pick(object,arm?,strategy?) 可选 wrap、power、tripod、precision。自动靠近、必要时拆下、夹起并保持。只说夹起就停在夹持状态。transfer(object,target) 搬到指定目标。place(object,x,y,z?) 放到任意坐标，可选 z 为承托面高度。return(object) 放回起点。throw(object,direction?,speed?) 向外抛出，方向为三维向量，速度为毫米/秒。“扔掉”优先直接 throw 当前夹持物，默认抛向回收箱。drop(object) 原地释放。动作自带抓取，已持有时接续。
-· interact(object,action) 操作设备或道具。action 取 open、close、on、off、push、pull、rotate、fill、empty、break、restore、detach、lift、lower、turn、repair、toggle。砸碎用 break。inspect(object) 在界面查看。
+· interact(object,action) 操作设备或道具。action 取 open、close、on、off、push、pull、rotate、fill、empty、break、restore、detach、lift、lower、turn、repair、toggle。砸碎用 break。inspect(object) 查看对象。
+· 对 physical=true 的对象按真实接触操作。干燥台使用右手。先 navigate(object)，用 slide(object,action=open|close,distance_mm?) 开关 dry_bench_4_top 或推动 trolley。抽屉打开后单独 inspect(dry_bench_4_top)，从新观测 contents 选择物体，禁止猜测遮挡物。抓住后 place(object) 放在台面，insert(object,target) 放入可容纳的空容器或抽屉。support(object,arm=left,action=hold|release) 左手扶屉。rotate(object,angle_deg?) 转动 dial 或 oven_2_door。approach_contact(object,direction?,force_n?) 接触探测，compliant_move(object,tangent?,distance_mm?) 柔顺跟随，apply_wrench(object,force_n?,torque_nm?) 按压 button 或施力。tool_use(object,target) 用在手的工具作用于目标。根据 primitive、contact_result、mechanisms 和 error 决定下一步；没有力与实际响应不得宣告成功。
 · weigh(object) 在 B 区接触称重。optical(object) 在 C 区模拟可见光透射率。测量自带送到工位。仅说“做个实验”可对夹持或选中物体做无损称重。读数以 state.results 为准。
 · fold(object,part?) 叠 T 恤，object 为 shirt，part 可用 all、left、right、bottom，默认 all。unfold(object) 展开。可自动切换衣物台。
 · move(arm?,x,y,z,roll?,pitch?,yaw?,duration?) 或 reach(arm?,x,y,z,roll?,pitch?,yaw?,duration?) 指定手 TCP 绝对位置及相对朝下姿态的角度。joints(angles,arm?,duration?) 一条机械臂的七个关节角数组。grip(gap,arm?,duration?) 设置开度。open(arm?)、close(arm?) 开合手爪。arm 为 left 或 right，省略时是 right。body(x?,y?,yaw?,lift?,waist?,head_yaw?,head_pitch?,duration?) 机身高度、腰、头或底盘。wait(seconds) 等待，home() 回位。
@@ -334,6 +335,137 @@ enum Interaction {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Action {
+    #[serde(rename = "approach_contact")]
+    ApproachContact {
+        object: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arm: Option<Arm>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        part: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        direction: Option<[f64; 3]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target_mm: Option<[f64; 3]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        speed_mm_s: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        force_n: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit_n: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        offset_mm: Option<[f64; 3]>,
+    },
+    #[serde(rename = "compliant_move")]
+    CompliantMove {
+        object: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arm: Option<Arm>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        part: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        direction: Option<[f64; 3]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tangent: Option<[f64; 3]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target_mm: Option<[f64; 3]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        distance_mm: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        speed_mm_s: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        force_n: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit_n: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        offset_mm: Option<[f64; 3]>,
+    },
+    #[serde(rename = "apply_wrench")]
+    ApplyWrench {
+        object: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arm: Option<Arm>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        part: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        direction: Option<[f64; 3]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target_mm: Option<[f64; 3]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        speed_mm_s: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        force_n: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        torque_nm: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit_n: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        offset_mm: Option<[f64; 3]>,
+    },
+    #[serde(rename = "slide")]
+    Slide {
+        object: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arm: Option<Arm>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        part: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        action: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        distance_mm: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        speed_mm_s: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit_n: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        offset_mm: Option<[f64; 3]>,
+    },
+    #[serde(rename = "rotate")]
+    Rotate {
+        object: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arm: Option<Arm>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        part: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        action: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        angle_deg: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        speed_mm_s: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit_n: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        offset_mm: Option<[f64; 3]>,
+    },
+    #[serde(rename = "insert")]
+    Insert {
+        object: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arm: Option<Arm>,
+        target: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target_mm: Option<[f64; 3]>,
+    },
+    #[serde(rename = "support")]
+    Support {
+        object: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arm: Option<Arm>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        action: Option<String>,
+    },
+    #[serde(rename = "tool_use")]
+    ToolUse {
+        object: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arm: Option<Arm>,
+        target: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        offset_mm: Option<[f64; 3]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit_n: Option<f64>,
+    },
+
     Hand {
         arm: Arm,
         angles: [f64; 22],
@@ -420,8 +552,10 @@ enum Action {
     },
     Place {
         object: String,
-        x: f64,
-        y: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        x: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        y: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         z: Option<f64>,
     },
@@ -521,6 +655,19 @@ fn model_steps<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Action>, D:
     Ok(Vec::<Step>::deserialize(d)?
         .into_iter()
         .map(|step| match step {
+            Step::Canonical(Action::Rotate {
+                object,
+                arm: None,
+                part: None,
+                action: None,
+                angle_deg: None,
+                speed_mm_s: None,
+                limit_n: None,
+                offset_mm: None,
+            }) if !matches!(object.as_str(), "dial" | "oven_2_door") => Action::Interact {
+                object,
+                action: Interaction::Rotate,
+            },
             Step::Canonical(action) => action,
             Step::Verb { op, object } => Action::Interact { object, action: op },
         })
@@ -542,6 +689,22 @@ impl Plan {
         let known = |id: &str| objects.iter().any(|row| row["id"] == id);
         for action in &plan.plan {
             let valid = match action {
+                Action::ApproachContact { object, .. }
+                | Action::CompliantMove { object, .. }
+                | Action::ApplyWrench { object, .. }
+                | Action::Slide { object, .. }
+                | Action::Rotate { object, .. }
+                | Action::Insert { object, .. }
+                | Action::Support { object, .. }
+                | Action::ToolUse { object, .. } => {
+                    let mut args = serde_json::to_value(action)?;
+                    let op = args.as_object_mut().unwrap().remove("op").unwrap();
+                    ensure!(
+                        skydive_providers::live::valid_physical(op.as_str().unwrap(), &args),
+                        "物理原语参数无效"
+                    );
+                    known(object) && args["target"].as_str().is_none_or(known)
+                }
                 Action::Navigate { object }
                 | Action::Interact { object, .. }
                 | Action::Pick { object, .. }
@@ -552,8 +715,20 @@ impl Plan {
                 | Action::Return { object }
                 | Action::Inspect { object }
                 | Action::Drop { object }
-                | Action::Throw { object, .. }
-                | Action::Place { object, .. } => known(object),
+                | Action::Throw { object, .. } => known(object),
+                Action::Place { object, x, y, z } => {
+                    ensure!(
+                        (x.is_some() && y.is_some())
+                            || (x.is_none()
+                                && y.is_none()
+                                && z.is_none()
+                                && objects
+                                    .iter()
+                                    .any(|r| r["id"] == *object && r["kind"] == "free")),
+                        "模型返回的计划格式无效"
+                    );
+                    known(object)
+                }
                 Action::Handoff { object, from, to } => {
                     ensure!(
                         from != to && matches!(object.as_str(), "bottle" | "jar" | "cube"),
@@ -1044,5 +1219,24 @@ mod tests {
             body: "fake_live".into(),
         });
         assert!(!err.to_string().contains("fake_live"));
+    }
+}
+
+#[test]
+fn physical_plan_contract() {
+    let scene = [json!({"id":"dry_bench_4_top"}), json!({"id":"dial"})];
+    let valid =
+        |a: Value| Plan::from_model(&json!({"plan":[a],"message":""}).to_string(), &scene).is_ok();
+    assert!(valid(
+        json!({"op":"slide","object":"dry_bench_4_top","distance_mm":270})
+    ));
+    assert!(valid(json!({"op":"rotate","object":"dial","angle_deg":78})));
+    for a in [
+        json!({"op":"slide","object":"dry_bench_4_top","distance_mm":310}),
+        json!({"op":"rotate","object":"dial","raw":1}),
+        json!({"op":"apply_wrench","object":"dial","force_n":-1}),
+        json!({"op":"support","object":"dry_bench_4_top","arm":"right"}),
+    ] {
+        assert!(!valid(a));
     }
 }

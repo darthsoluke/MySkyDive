@@ -30,14 +30,23 @@
 
 音频模式每次启动默认 off。pipe 不访问设备，接收 audio_out 的 24 kHz PCM16。device 在进程 L 内打开输入和输出，使用播放回调计时。Duplex 在音频开启且缺少输入时每 200 ms 补静音。直播画面只来自仿真传感器。
 
-## 双臂能力协商
+## 双臂与物理原语能力协商
 
-默认工具集合包含 11 项。客户端可以在 `live_providers` 与 `live_open` 中声明 `capabilities`，随后检查 `providers` 与 `connected` 回传的能力和工具列表。GUI 请求 `bimanual`，每次重连重新确认。
+默认工具集合包含 11 项。客户端可以在 `live_providers` 与 `live_open` 中声明 `capabilities`（支持 `bimanual` 与 `physical_ops` 任意组合），随后检查 `providers` 与 `connected` 回传的能力和工具列表：
+
+| 能力组合 | 工具数量 | 新增工具 |
+|---|---:|---|
+| 默认（空） | 11 | 基础全双工工具 |
+| `["bimanual"]` | 13 | `move`, `handoff` |
+| `["physical_ops"]` | 19 | `approach_contact`, `compliant_move`, `apply_wrench`, `slide`, `rotate`, `insert`, `support`, `tool_use` |
+| `["bimanual", "physical_ops"]` | 21 | 全部双臂与物理原语工具 |
 
 ```jsonl
-{"v":1,"op":"live_providers","capabilities":["bimanual"]}
-{"v":1,"op":"live_open","live_id":"dual","generation":1,"model":"gemini-4-live","audio_mode":"off","capabilities":["bimanual"]}
+{"v":1,"op":"live_providers","capabilities":["bimanual","physical_ops"]}
+{"v":1,"op":"live_open","live_id":"dual","generation":1,"model":"gemini-4-live","audio_mode":"off","capabilities":["bimanual","physical_ops"]}
 ```
+
+启用 `physical_ops` 后，`observe` 与 `live_event` 附带 `mechanisms`、`mechanism_revision`、`contact_revision`、`primitive`、`contact_result`、`support` 与 `visible_objects`。抽屉未打开且未 `inspect` 前，内部被遮挡的物体（如 `marker`）不会暴露在 `visible_objects` 或 `contents` 中，直接引用隐藏目标会被本地守卫拒绝。
 
 双臂模式增加 `move` 和 `handoff`，并允许 `reach`、`move`、`track`、`amend`、`slow`、`hold`、`cancel_action`、`request_release` 指定 `arm`。交接的参数示例为 `{"object":"bottle","from":"right","to":"left","context_version":7}`，版本必须来自当前观测。
 

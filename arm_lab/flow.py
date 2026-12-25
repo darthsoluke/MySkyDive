@@ -36,6 +36,15 @@ OP = {
     "grip": "开度",
     "fold": "折叠",
     "unfold": "铺开",
+    "inspect": "核验内容",
+    "approach_contact": "接触探测",
+    "compliant_move": "柔顺移动",
+    "apply_wrench": "力控施压",
+    "slide": "滑轨推拉",
+    "rotate": "旋转机构",
+    "insert": "柔顺放入",
+    "support": "单手扶持",
+    "tool_use": "工具操作",
 }
 
 

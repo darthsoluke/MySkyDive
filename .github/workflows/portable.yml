@@ -106,6 +106,13 @@ jobs:
           python arm_lab/test_handoff.py
           python arm_lab/test_handoff_preemption.py
           python arm_lab/test_live_bimanual.py
+          python arm_lab/test_primitives.py
+          python arm_lab/test_drawer_task.py
+          python arm_lab/test_tool_use.py
+          python arm_lab/test_counterfactual.py
+          python arm_lab/test_primitive_preemption.py
+          python arm_lab/test_live_primitives.py
+          python arm_lab/test_physical_scenarios.py
       - name: Exercise native graphics context
         if: runner.os == 'macOS'
         working-directory: arm_lab

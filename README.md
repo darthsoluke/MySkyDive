@@ -18,7 +18,7 @@ MSD 把模型规划、视觉采集和关节控制分开。规划器按任务进�
 | --- | --- |
 | 运行交互仿真 | [实验室操作](arm_lab/WetLab.md) · [G1 物理模型](arm_lab/wet_cell.py) · [Sharpa Wave](arm_lab/sharpa_control.py) |
 | 接设备、相机、深度与标定 | [驱动协议](arm_lab/ROBOT_IO.md) · [机器人 SDK](arm_lab/robot_io.py) · [视觉](arm_lab/vision.py) · [仿真驱动](arm_lab/twin_driver.py) |
-| 查看闭环设计与实测 | [模型评测](arm_lab/HARNESS.md) · [观测与反馈](arm_lab/agent_session.py) · [Rust 规划器](crates/skydive-runtime/src/lab.rs) |
+| 查看闭环设计与实测 | [模型评测](arm_lab/HARNESS.md) · [因果物理世界](arm_lab/PHYSICS.md) · [观测与反馈](arm_lab/agent_session.py) · [Rust 规划器](crates/skydive-runtime/src/lab.rs) |
 
 ## 在 macOS 和 Linux 运行
 

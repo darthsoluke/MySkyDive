@@ -14,6 +14,8 @@ from PyQt6.QtWidgets import (
 
 COLORS = {
     "交接": "#83f5ef",
+    "物理接触": "#83f5ef",
+    "原语": "#c6a2ff",
     "本地急停": "#ff9082",
     "拒绝": "#ffb874",
     "字幕": "#83f5ef",
@@ -106,6 +108,21 @@ class TracePanel(QFrame):
         title = HANDOFF_PHASES.get(phase, phase)
         owner = owner_label(frame.grasp.owners)
         self.add("交接", " · ".join(filter(None, (title, owner, frame.grasp.object_id))))
+
+    def contact_evidence(self, detail):
+        parts = [detail.get("op"), detail.get("object")]
+        if detail.get("part"):
+            parts.append(detail["part"])
+        if detail.get("peak_n"):
+            parts.append(f"峰值力 {detail['peak_n']:.2f} N")
+        if detail.get("support_n"):
+            parts.append(f"承托 {detail['support_n']:.2f} N")
+        obs = detail.get("observed") or {}
+        if "position_mm" in obs:
+            parts.append(f"行程 {obs['position_mm']:.1f} mm")
+        if "angle_deg" in obs:
+            parts.append(f"角度 {obs['angle_deg']:.1f}°")
+        self.add("物理接触", " · ".join(str(x) for x in parts if x))
 
     def add(self, kind: str, text: str):
         # A separate cursor preserves the user's selection. insertText never parses model HTML.

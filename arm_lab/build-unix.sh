@@ -8,7 +8,7 @@ out="${MSD_DIST:-$root/dist/portable}"
 mkdir -p "$out" "$root/target"
 cargo build --release --locked --workspace
 data=()
-for item in g1.xml wet.xml dry_station.xml wet_physics.xml physical_catalog.json sharpa_pair.xml sharpa_left_body.xml sharpa_right_body.xml grasp_profiles.json g1_links.json sensor_rig.json simulation_limits.json geometry.npz lab_style.qss; do
+for item in g1.xml wet.xml dry_station.xml wet_physics.xml physical_catalog.json evaluation_scenarios.json sharpa_pair.xml sharpa_left_body.xml sharpa_right_body.xml grasp_profiles.json g1_links.json sensor_rig.json simulation_limits.json geometry.npz lab_style.qss; do
   data+=(--add-data "$root/arm_lab/$item:.")
 done
 data+=(--add-data "$root/arm_lab/sharpa:sharpa")
@@ -37,7 +37,7 @@ fi
 for cmd in myskydive myskydive-gui; do
   install -m755 "$rust/$cmd" "$exe/$cmd"
 done
-cp arm_lab/{WetLab.md,HARNESS.md,LIVE_PROTOCOL.md,ROBOT_IO.md,LICENSE-GenieSimAssets.txt} "$docs/"
+cp arm_lab/{WetLab.md,HARNESS.md,PHYSICS.md,LIVE_PROTOCOL.md,ROBOT_IO.md,LICENSE-GenieSimAssets.txt} "$docs/"
 if [[ "$(uname -s)" = Darwin ]]; then
   codesign --force --deep --sign - "$app"
   codesign --verify --deep --strict "$app"
