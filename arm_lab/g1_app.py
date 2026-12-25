@@ -205,7 +205,16 @@ class Lab(QMainWindow):
         self.views = QComboBox()
         self.views.setObjectName("flat")
         self.views.addItems(
-            ["主视角", "灵巧手", "台面俯视", "实验室全景", "仪器区", "转笔近景", "魔方近景"]
+            [
+                "主视角",
+                "灵巧手",
+                "台面俯视",
+                "实验室全景",
+                "仪器区",
+                "转笔近景",
+                "魔方近景",
+                "干燥台物理区",
+            ]
         )
         self.views.currentIndexChanged.connect(self.view.preset)
         head.addWidget(self.views)
@@ -579,19 +588,33 @@ class Lab(QMainWindow):
 
     def prefill(self):
         obj = self.view.catalog()[self.view.selected]
+        key = self.view.selected
         name = obj["name"]
         if "repair" in obj["actions"]:
             self.manual(
                 "修复" + name, {"op": "interact", "object": self.view.selected, "action": "repair"}
             )
             return
-        self.prompt.setText(
-            "帮我把这件 T 恤叠好"
-            if obj["role"] == "cloth"
-            else f"{name}现在放了什么？"
-            if obj["role"] == "target"
-            else f"介绍一下{name}在这个仿真场景中的作用"
-        )
+        if key == "dry_bench_4_top":
+            self.prompt.setText(
+                "打开干燥台 4 号上抽屉，拿出里面的记号笔，用笔尾按一下按钮，把笔放桌面再关上抽屉"
+            )
+        elif key == "oven_2_door":
+            self.prompt.setText("用真实接触拉开 2 号烘箱门，再重新关上")
+        elif key == "button":
+            self.prompt.setText("用力控按一下干燥台弹簧按钮")
+        elif key == "dial":
+            self.prompt.setText("物理顺时针拧转旋钮 78 度")
+        elif key == "trolley":
+            self.prompt.setText("向前推动四轮物理转运车 150 毫米")
+        else:
+            self.prompt.setText(
+                "帮我把这件 T 恤叠好"
+                if obj["role"] == "cloth"
+                else f"{name}现在放了什么？"
+                if obj["role"] == "target"
+                else f"介绍一下{name}在这个仿真场景中的作用"
+            )
         self.prompt.setFocus()
 
     def show_results(self, key):
@@ -1125,6 +1148,49 @@ class Lab(QMainWindow):
                 add("正向滚转 120°", {"op": "spin", "degrees": 120})
             else:
                 add("打乱魔方", {"op": "scramble", "count": 3})
+        elif obj.get("physical"):
+            add("驶向这里", {"op": "navigate", "object": key})
+            if key == "dry_bench_4_top":
+                add("物理拉开抽屉（真实接触）", {"op": "slide", "object": key, "distance_mm": 275})
+                add("物理关上抽屉（真实接触）", {"op": "slide", "object": key, "action": "close"})
+                add("核验抽屉内容", {"op": "inspect", "object": key})
+                add(
+                    "左手持续扶持抽屉",
+                    {"op": "support", "object": key, "arm": "left", "action": "hold"},
+                )
+                add(
+                    "松开左手扶持",
+                    {"op": "support", "object": key, "arm": "left", "action": "release"},
+                )
+            elif key == "oven_2_door":
+                add("物理拉开烘箱门（真实接触）", {"op": "rotate", "object": key, "angle_deg": 24})
+                add("物理关上烘箱门（真实接触）", {"op": "rotate", "object": key, "action": "close"})
+            elif key == "button":
+                add("真实力控按压按钮", {"op": "apply_wrench", "object": key, "force_n": 3.6})
+            elif key == "dial":
+                add("物理顺时针拧转 78°", {"op": "rotate", "object": key, "angle_deg": 78})
+                add("物理逆时针拧转 -60°", {"op": "rotate", "object": key, "angle_deg": -60})
+            elif key == "trolley":
+                add("物理向前推车 150 mm", {"op": "slide", "object": key, "distance_mm": 150})
+            elif obj.get("kind") == "free":
+                add("五指真实抓起", {"op": "pick", "object": key})
+                add("承托放回台面", {"op": "place", "object": key})
+                if key == "marker":
+                    add(
+                        "用笔尾按物理按钮（工具传力）",
+                        {"op": "tool_use", "object": "marker", "target": "button"},
+                    )
+                    add(
+                        "柔顺放回抽屉",
+                        {"op": "insert", "object": "marker", "target": "dry_bench_4_top"},
+                    )
+                elif key == "rod_14":
+                    add(
+                        "用推杆推动独立盖子",
+                        {"op": "tool_use", "object": "rod_14", "target": "cap_13"},
+                    )
+                elif key.startswith("vial"):
+                    add("柔顺放入开口培养皿", {"op": "insert", "object": key, "target": "dish_10"})
         elif "repair" not in obj["actions"]:
             if key.startswith("g1"):
                 add("转身 45°", {"op": "drive", "turn": 45})
@@ -1149,18 +1215,52 @@ class Lab(QMainWindow):
             for op, text in names.items():
                 if op in obj["actions"]:
                     add(text, {"op": op, "object": key})
+            if key in self.cell.bodies:
+                add(
+                    "右手交给左手（真实五指交接）",
+                    {"op": "handoff", "object": key, "from": "right", "to": "left"},
+                )
             if obj["role"] == "movable":
                 for letter in "ABC":
                     add(
                         "放到 " + letter,
                         {"op": "transfer", "object": key, "target": "station_" + letter.lower()},
                     )
-        if obj["role"] != "dex":
+        if obj["role"] != "dex" and not obj.get("physical"):
             menu.addSeparator()
             interact("repair" if "repair" in obj["actions"] else "break")
             interact("restore")
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(point)
+
+    def demo_dry_station(self):
+        if self.cell.busy or self.pending:
+            return
+        self.reset()
+        plan = [
+            {"op": "navigate", "object": "dry_bench_4_top"},
+            {"op": "slide", "object": "dry_bench_4_top", "distance_mm": 275},
+            {"op": "inspect", "object": "dry_bench_4_top"},
+            {"op": "pick", "object": "marker"},
+            {"op": "tool_use", "object": "marker", "target": "button"},
+            {"op": "place", "object": "marker"},
+            {"op": "slide", "object": "dry_bench_4_top", "action": "close"},
+        ]
+        self.select("dry_bench_4_top")
+        self.execute(plan, "local", 0, "干燥台真物理：开抽屉→取笔→笔尾按键→放桌→关屉")
+        self.status("正在执行干燥台真物理接触任务（可在右上视角切至「干燥台物理区」观看）")
+
+    def demo_handoff(self):
+        if self.cell.busy or self.pending:
+            return
+        self.reset()
+        plan = [
+            {"op": "pick", "object": "bottle", "arm": "right"},
+            {"op": "handoff", "object": "bottle", "from": "right", "to": "left"},
+            {"op": "transfer", "object": "bottle", "target": "station_c"},
+        ]
+        self.select("bottle")
+        self.execute(plan, "local", 0, "双手真五指交接：琥珀瓶 右→左→C区")
 
     def workstations(self):
         task_menu(self)

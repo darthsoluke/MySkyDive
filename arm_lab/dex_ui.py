@@ -50,6 +50,8 @@ def task_menu(lab):
         menu.addAction("对笔杆施加反向力矩", lab.disturb)
     else:
         menu.addAction("实验室 · 自由操作", lambda: lab.prepare("wet"))
+        menu.addAction("物理演示 · 干燥台开抽屉+取笔+按键+关屉", lab.demo_dry_station)
+        menu.addAction("物理演示 · 双手五指交接（琥珀瓶）", lab.demo_handoff)
         menu.addAction("柔性衣物", lambda: lab.prepare("cloth"))
         menu.addSeparator()
         menu.addAction("五指滚转 · 随机笔杆", lambda: lab.prepare("pen"))

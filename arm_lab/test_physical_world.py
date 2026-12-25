@@ -97,6 +97,12 @@ class PhysicalWorldTests(unittest.TestCase):
                 next(c.room_pick(key))
             with self.assertRaises(ValueError):
                 next(c.room_task({"op": "interact", "object": key, "action": "open"}))
+        # Background non-physical drawers/doors must also refuse telekinetic open/close animations.
+        for bg in ("case_1_top", "dry_bench_1_top", "aux_bench_1_top"):
+            if bg in w.objects:
+                self.assertNotIn("open", w.actions(bg))
+                with self.assertRaises(ValueError):
+                    next(c.room_task({"op": "interact", "object": bg, "action": "open"}))
 
 
 if __name__ == "__main__":

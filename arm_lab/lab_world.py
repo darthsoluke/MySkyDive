@@ -153,16 +153,10 @@ class LabWorld(SceneLayout):
         if o.damage > 0:
             return ["repair", "restore"]
         ops = []
-        if o.parts & OPENING:
-            ops += ["close" if o.opened else "open"]
-        if o.parts & POWER:
+        if o.parts & POWER and not o.parts & OPENING:
             ops += ["off" if o.power else "on"]
         if "liquid" in o.parts:
             ops += ["empty" if o.liquid else "fill"]
-        if "lift" in o.parts:
-            ops += ["lower" if o.opened else "lift"]
-        if "dial" in o.parts:
-            ops += ["turn"]
         if key in ("jar", "cube", "bottle"):
             ops += ["weigh", "optical"]
         if key.startswith("g1"):
@@ -170,11 +164,14 @@ class LabWorld(SceneLayout):
         elif key == "shirt":
             ops += ["fold", "unfold", "pick"]
         elif key.startswith("station_"):
-            ops += ["navigate", "lift", "lower"]
+            ops += ["navigate"]
+        elif o.parts & OPENING or "dial" in o.parts or "lift" in o.parts:
+            # Non-physical background drawers, doors, dials and lifts are static scenery.
+            return ["navigate"]
         else:
-            ops += ["navigate", "pick", "push", "pull", "rotate", "detach"]
+            ops += ["navigate"]
             if self.scene.objects[key]["role"] == "movable" or key in ("cube", "jar", "bottle"):
-                ops += ["place", "drop", "throw", "return"]
+                ops += ["pick", "place", "drop", "throw", "return"]
         return ops + ["break", "restore"]
 
     def target(self, key):
@@ -199,16 +196,12 @@ class LabWorld(SceneLayout):
                 flags.append("已破坏")
             elif obj.detached:
                 flags.append("已拆离")
-            if "lift" in obj.parts:
-                flags.append("升起" if obj.opened else "落下")
-            if obj.parts & OPENING:
-                flags.append("已开启" if obj.opened else "已合上")
-            if obj.parts & POWER:
+            if obj.parts & OPENING or "dial" in obj.parts or "lift" in obj.parts:
+                flags.append("静态背景（仅导航）")
+            elif obj.parts & POWER:
                 flags.append("运行" if obj.power else "关停")
             if "liquid" in obj.parts:
                 flags.append("有液体" if obj.liquid else "已空")
-            if obj.dial:
-                flags.append(f"旋钮 {obj.dial:.0f}°")
             if obj.angle:
                 flags.append(f"{obj.angle:.0f}°")
             if obj.damage:
@@ -359,18 +352,11 @@ class LabWorld(SceneLayout):
 
     def _animate(self, cell, key, action):
         o = self.objects[key]
-        if action == "toggle" and "lift" in o.parts:
-            action = "lower" if o.opened else "lift"
-        if action == "toggle":
-            action = (
-                ("off" if o.power else "on")
-                if o.parts & POWER
-                else ("close" if o.opened else "open")
+        if action in ("open", "close", "toggle", "turn", "lift", "lower"):
+            raise ValueError(
+                "该部件为静态装饰背景，未接入物理关节，禁止隔空动画；"
+                "请操作干燥台真实物理机构（抽屉 dry_bench_4_top / 烘箱门 oven_2_door / 按钮 button / 旋钮 dial / 转运车 trolley）"
             )
-        if action in ("on", "off") and not o.parts & POWER and o.parts & OPENING:
-            action = "open" if action == "on" else "close"
-        if action in ("open", "close") and not o.parts & OPENING and o.parts & POWER:
-            action = "on" if action == "open" else "off"
         if o.damage and action not in ("repair", "restore"):
             raise ValueError("物体已损坏，可以修复或重置")
         if key == self.carried and action in ("break", "restore", "repair"):
