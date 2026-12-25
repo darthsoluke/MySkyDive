@@ -3,6 +3,7 @@ use std::collections::{HashSet, VecDeque};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Model {
     Gemini,
+    GeminiV1,
     Duplex,
     OpenAi,
 }
@@ -10,16 +11,17 @@ impl Model {
     pub fn parse(model: &str) -> Result<Self, String> {
         match model {
             "gemini-4-live" | "models/gemini-4-live" => Ok(Self::Gemini),
+            "gemini-live-1" | "models/gemini-live-1" => Ok(Self::GeminiV1),
             "gemini-live-duplex-1" => Ok(Self::Duplex),
             "gpt-realtime-2.1" => Ok(Self::OpenAi),
             _ => Err("unsupported live model".into()),
         }
     }
     pub fn endpoint(self) -> &'static str {
-        match self{
-            Self::Gemini=>"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
-            Self::Duplex=>"wss://generativelanguage.googleapis.com/v1beta/interactions/live",
-            Self::OpenAi=>"wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1"
+        match self {
+            Self::Gemini => "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+            Self::GeminiV1 | Self::Duplex => "wss://generativelanguage.googleapis.com/v1beta/interactions/live",
+            Self::OpenAi => "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1",
         }
     }
 }

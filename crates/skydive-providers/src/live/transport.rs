@@ -105,6 +105,7 @@ impl Session {
                 openai_realtime::setup(caps)
             }
             Model::Gemini => gemini_live::setup(caps, resume),
+            Model::GeminiV1 => gemini_duplex::setup_v1(caps),
             Model::Duplex => gemini_duplex::setup(caps),
         };
         write(&mut ws, setup).await?;
@@ -112,7 +113,7 @@ impl Session {
             let v = read(&mut ws).await?;
             let ready = match model {
                 Model::Gemini => v.get("setupComplete").is_some(),
-                Model::Duplex => matches!(
+                Model::GeminiV1 | Model::Duplex => matches!(
                     v["event_type"].as_str(),
                     Some("interaction.created" | "interaction.connected")
                 ),
@@ -139,16 +140,19 @@ impl Session {
     }
     pub async fn send(&mut self, command: Value) -> Result<(), String> {
         if command["op"] == "live_frame" {
-            if self
-                .last_frame
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(1))
-            {
+            let min_gap = if self.model == Model::OpenAi {
+                Duration::from_millis(400)
+            } else {
+                Duration::from_secs(1)
+            };
+            if self.last_frame.is_some_and(|t| t.elapsed() < min_gap) {
                 return Ok(());
             }
             self.last_frame = Some(Instant::now());
         }
         let packets = match self.model {
             Model::Gemini => gemini_live::encode(&command),
+            Model::GeminiV1 => gemini_duplex::encode_v1(&command),
             Model::Duplex => gemini_duplex::encode(&command),
             Model::OpenAi => openai_realtime::encode(&mut self.events, &command),
         };
@@ -165,7 +169,7 @@ impl Session {
             let v = read(&mut self.ws).await?;
             match self.model {
                 Model::Gemini => gemini_live::ingest(&mut self.events, &v, &mut self.resume),
-                Model::Duplex => gemini_duplex::ingest(&mut self.events, &v),
+                Model::GeminiV1 | Model::Duplex => gemini_duplex::ingest(&mut self.events, &v),
                 Model::OpenAi => {
                     openai_realtime::ingest(&mut self.events, &v);
                     if self.events.response.is_none() && self.events.continue_after {

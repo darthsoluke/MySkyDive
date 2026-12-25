@@ -37,9 +37,10 @@ mode=batch 时可一次返回按顺序执行的多个动作。
   2) compliant_move(object?,arm?,part?,direction?,tangent?,target_mm?,distance_mm?,speed_mm_s?,force_n?,limit_n?,offset_mm?,stiffness?,mobile_follow?) 沿约束方向/切向柔顺推拉或沿表面跟随，可选 stiffness（50..4000 N/m）调节柔顺度，mobile_follow=true 时底盘沿水平方向柔顺协同退让（适合长行程大抽屉/重门）。省略 object 时必须给出非零三维 direction，arm 可选 left 或 right。
   3) apply_wrench(object?,arm?,part?,direction?,target_mm?,speed_mm_s?,force_n?,torque_nm?,limit_n?,offset_mm?,duration_s?,max_travel_mm?) 施加受控接触力/力矩，可选 duration_s（0..10 s）与 max_travel_mm（0..200 mm）。省略 object 时必须给出非零三维 direction，arm 可选 left 或 right。
   4) bimanual_move(object?,direction?,left_direction?,right_direction?,distance_mm?,left_distance_mm?,right_distance_mm?,speed_mm_s?,squeeze_n?,left_force_n?,right_force_n?,limit_n?,stiffness?) 同步驱动左右双臂柔顺协同搬运（配合 squeeze_n 0..15 N 双手对夹）或一稳一动协作。
-  5) hand_posture(posture,arm?,strength?,duration?) 一键切换 22 自由度语义手型（open|relaxed|pinch|hook|poke|palm_push|power_wrap|tripod），可选 strength（0.2..1.5）。
-  6) 操作房间内任意抽屉、柜门、拉手、按钮、旋钮或可动物体时，先 navigate/drive/body 调整站位，再依据 state.nearby_geometry 中的 handle_mm、3D 包围盒与运动轴，用 reach/move(allow_contact=true, limit_n=...) 伸手抵近并配合 hand_posture/grip 钩握，然后用 approach_contact / compliant_move / apply_wrench / bimanual_move 真实接触施力，每步核查 state.active_contacts、state.hands、state.attempt_ledger 与几何位移反馈。
-  7) 对干燥台已标定的 physical=true 机构（dry_bench_4_top、oven_2_door、button、dial、trolley）也可使用高效封装原语：slide(object,action=open|close,distance_mm?)、rotate(object,angle_deg?)、support(object,arm=left,action=hold|release)、insert(object,target)、tool_use(object,target)。抽屉打开后单独 inspect(dry_bench_4_top)，从新观测 contents 选择物体，禁止猜测遮挡物。根据 primitive、contact_result、mechanisms、active_contacts、nearby_geometry 和 error 决定下一步；没有真实接触力与实际响应不得宣告成功。
+  5) dual_reach(left_x,left_y,left_z,right_x,right_y,right_z,left_roll?,left_pitch?,left_yaw?,right_roll?,right_pitch?,right_yaw?,duration?,allow_contact?,limit_n?) 一次动作同步驱动左右双臂到达各自 6D 目标位姿，支持 allow_contact=true 与 limit_n。
+  6) hand_posture(posture,arm?,strength?,duration?) 一键切换 22 自由度语义手型（open|relaxed|pinch|hook|poke|palm_push|power_wrap|tripod），可选 strength（0.2..1.5）。
+  7) 操作房间内任意抽屉、柜门、拉手、按钮、旋钮或可动物体时，先 navigate/drive/body 调整站位，再依据 state.nearby_geometry 中的 handle_mm、3D 包围盒与运动轴，用 reach/move/dual_reach(allow_contact=true, limit_n=...) 伸手抵近并配合 hand_posture/grip 钩握，然后用 approach_contact / compliant_move / apply_wrench / bimanual_move 真实接触施力，每步核查 state.active_contacts、state.hands、state.attempt_ledger 与几何位移反馈。
+  8) 对干燥台已标定的 physical=true 机构（dry_bench_4_top、oven_2_door、button、dial、trolley）也可使用高效封装原语：slide(object,action=open|close,distance_mm?)、rotate(object,angle_deg?)、support(object,arm=left,action=hold|release)、insert(object,target)、tool_use(object,target)。抽屉打开后单独 inspect(dry_bench_4_top)，从新观测 contents 选择物体，禁止猜测遮挡物。根据 primitive、contact_result、mechanisms、active_contacts、nearby_geometry 和 error 决定下一步；没有真实接触力与实际响应不得宣告成功。
 · weigh(object) 在 B 区接触称重。optical(object) 在 C 区模拟可见光透射率。测量自带送到工位。仅说“做个实验”可对夹持或选中物体做无损称重。读数以 state.results 为准。
 · fold(object,part?) 叠 T 恤，object 为 shirt，part 可用 all、left、right、bottom，默认 all。unfold(object) 展开。可自动切换衣物台。
 · move(arm?,x,y,z,roll?,pitch?,yaw?,duration?,allow_contact?,limit_n?) 或 reach(arm?,x,y,z,roll?,pitch?,yaw?,duration?,allow_contact?,limit_n?) 指定手 TCP 绝对位置及相对朝下姿态的角度；设 allow_contact=true 且 limit_n（0..40 N）时允许带力限制真实接触环境物体。joints(angles,arm?,duration?) 一条机械臂的七个关节角数组。grip(gap,arm?,duration?) 设置开度。open(arm?)、close(arm?) 开合手爪。arm 为 left 或 right，省略时是 right。body(x?,y?,yaw?,lift?,waist?,head_yaw?,head_pitch?,duration?) 机身高度、腰、头或底盘。wait(seconds) 等待，home() 回位。
@@ -423,6 +424,33 @@ enum Action {
         limit_n: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         stiffness: Option<f64>,
+    },
+    #[serde(rename = "dual_reach")]
+    DualReach {
+        left_x: f64,
+        left_y: f64,
+        left_z: f64,
+        right_x: f64,
+        right_y: f64,
+        right_z: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        left_roll: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        left_pitch: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        left_yaw: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        right_roll: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        right_pitch: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        right_yaw: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        duration: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        allow_contact: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit_n: Option<f64>,
     },
     #[serde(rename = "apply_wrench")]
     ApplyWrench {
@@ -901,6 +929,19 @@ impl Plan {
                         "刚度越界"
                     );
                     object.as_deref().is_none_or(known)
+                }
+                Action::DualReach {
+                    duration, limit_n, ..
+                } => {
+                    ensure!(
+                        duration.is_none_or(|t| (0.002..=120.0).contains(&t)),
+                        "双臂同步时长越界"
+                    );
+                    ensure!(
+                        limit_n.is_none_or(|f| f > 0.0 && f <= 40.0),
+                        "力限制越界"
+                    );
+                    true
                 }
                 Action::HandPosture {
                     posture,

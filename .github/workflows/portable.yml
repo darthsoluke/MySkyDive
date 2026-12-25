@@ -122,6 +122,7 @@ jobs:
           python arm_lab/test_m9_physics.py
           python arm_lab/test_m10_bimanual_postures.py
           python arm_lab/test_m11_m12_grounding_ledger.py
+          python arm_lab/test_full_duplex_bimanual.py
       - name: Exercise native graphics context
         if: runner.os == 'macOS'
         working-directory: arm_lab

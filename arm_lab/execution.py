@@ -313,6 +313,7 @@ class Execution:
                 self.collision.allow(self, side, None)
         self.skills.head = None
         self.skills.channels.clear()
+        self.skills.hand_channels.clear()
         self.skills.interrupted_side = None
         self.skills.base = None
         self.wbc.reset()

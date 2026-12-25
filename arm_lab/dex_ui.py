@@ -52,6 +52,8 @@ def task_menu(lab):
         menu.addAction("实验室 · 自由操作", lambda: lab.prepare("wet"))
         menu.addAction("物理演示 · 干燥台开抽屉+取笔+按键+关屉", lab.demo_dry_station)
         menu.addAction("物理演示 · 双手五指交接（琥珀瓶）", lab.demo_handoff)
+        menu.addAction("物理演示 · 双手 500Hz 同步协同+22DoF 手型", lab.demo_bimanual_choreography)
+        menu.addAction("物理演示 · 任意抽屉钩手拉出+全身柔顺退让", lab.demo_dual_drawer_interact)
         menu.addAction("柔性衣物", lambda: lab.prepare("cloth"))
         menu.addSeparator()
         menu.addAction("五指滚转 · 随机笔杆", lambda: lab.prepare("pen"))

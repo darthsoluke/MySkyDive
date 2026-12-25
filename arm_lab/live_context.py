@@ -78,6 +78,76 @@ BIMANUAL_FIELDS = (
 )
 
 
+DUPLEX_FIELDS = {
+    "grip": {"arm", "gap", "posture", "strength", "duration"},
+    "dual_reach": {
+        "left_x",
+        "left_y",
+        "left_z",
+        "right_x",
+        "right_y",
+        "right_z",
+        "left_roll",
+        "left_pitch",
+        "left_yaw",
+        "right_roll",
+        "right_pitch",
+        "right_yaw",
+        "duration",
+        "allow_contact",
+        "limit_n",
+    },
+    "bimanual_move": {
+        "object",
+        "direction",
+        "left_direction",
+        "right_direction",
+        "distance_mm",
+        "left_distance_mm",
+        "right_distance_mm",
+        "speed_mm_s",
+        "squeeze_n",
+        "left_force_n",
+        "right_force_n",
+        "limit_n",
+        "stiffness",
+    },
+    "locomote": {
+        "object",
+        "forward",
+        "right",
+        "turn",
+        "x",
+        "y",
+        "yaw",
+        "lift",
+        "waist",
+        "duration",
+    },
+}
+CONCURRENT_SAFE_OPS = frozenset(
+    (
+        "observe",
+        "gaze",
+        "reach",
+        "move",
+        "dual_reach",
+        "grip",
+        "bimanual_move",
+        "locomote",
+        "amend",
+        "slow",
+        "hold",
+        "cancel_action",
+        "approach_contact",
+        "compliant_move",
+        "apply_wrench",
+        "report",
+        "request_plan",
+    )
+)
+
+
 class LiveContext:
     def __init__(self, backend, coordinator, plan, corrected, *, world_model=None, mode=None):
         from perception_mode import PerceptionMode
@@ -94,7 +164,9 @@ class LiveContext:
         self.key = None
         self.connected = False
         self.bimanual = False
-        self.physical_ops=False
+        self.physical_ops = False
+        self.duplex_control = False
+        self._last_heartbeat = 0.0
         self.seen = deque(maxlen=2048)
         self.owned = None
         self.arm_revisions = {}
@@ -104,9 +176,11 @@ class LiveContext:
             return False
         self.generation = generation
         self.bimanual = "bimanual" in capabilities
-        self.physical_ops="physical_ops" in capabilities
+        self.physical_ops = "physical_ops" in capabilities
+        self.duplex_control = "duplex_control" in capabilities
         self.connected = True
         self.key = None
+        self._last_heartbeat = 0.0
         self.seen.clear()
         return True
 
@@ -157,9 +231,23 @@ class LiveContext:
 
     def publish(self, f):
         key = self.signature(f)
-        if not self.connected or self.key == key:
+        if not self.connected:
+            return None
+        now_t = time.monotonic()
+        active_stream = (
+            self.duplex_control
+            and self.key == key
+            and (
+                f.robot.get("busy")
+                or f.robot.get("arm_channels")
+                or f.robot.get("active_contacts")
+            )
+            and (now_t - self._last_heartbeat) >= 0.40
+        )
+        if self.key == key and not active_stream:
             return None
         self.key = key
+        self._last_heartbeat = now_t
         self.context_version += 1
         return dict(
             op="live_event",
@@ -168,6 +256,22 @@ class LiveContext:
                 self.describe(f) | {"context_version": self.context_version}, ensure_ascii=False
             ),
         )
+
+    def _live_telemetry(self, f):
+        out = {
+            "tcp_mm": thaw(f.robot.get("tcp_mm")),
+            "held": f.grasp.object_id,
+            "busy": bool(f.robot.get("busy")),
+            "state": f.execution.state.value,
+        }
+        if self.bimanual or self.duplex_control:
+            out["left_tcp_mm"] = thaw(f.robot.get("left_tcp_mm"))
+            out["arm_channels"] = list(f.robot.get("arm_channels") or ())
+        if self.physical_ops and "active_contacts" in f.robot:
+            contacts = thaw(f.robot["active_contacts"])
+            if isinstance(contacts, list):
+                out["active_contacts"] = contacts[:4]
+        return out
 
     def describe(self, f):
         info = {
@@ -237,11 +341,25 @@ class LiveContext:
         )
 
     def dispatch(self, msg, observation=None):
-        if (
-            not self.connected
-            or not self.key
-            or any(msg.get(k) != v for k, v in self.header().items())
-        ):
+        name, args = msg["name"], msg["arguments"]
+        if not self.connected or not self.key:
+            raise ValueError("实时上下文过期")
+        hdr = self.header()
+        concurrent_ok = self.duplex_control and name in CONCURRENT_SAFE_OPS
+        if concurrent_ok:
+            if (
+                msg.get("live_id") != hdr["live_id"]
+                or msg.get("generation") != hdr["generation"]
+                or msg.get("epoch") != hdr["epoch"]
+            ):
+                raise ValueError("实时上下文过期")
+            msg_cv = msg.get("context_version")
+            cur_cv = hdr["context_version"]
+            if name != "observe" and (
+                not isinstance(msg_cv, int) or not (0 <= cur_cv - msg_cv <= 4)
+            ):
+                raise ValueError("实时上下文过期")
+        elif any(msg.get(k) != v for k, v in hdr.items()):
             raise ValueError("实时上下文过期")
         if "received_ns" in msg and time.monotonic_ns() - msg["received_ns"] > 200_000_000:
             raise ValueError("实时工具到达超时")
@@ -250,9 +368,67 @@ class LiveContext:
             raise ValueError("工具调用重复或已撤销")
         self.seen.append(cid)
         f = self.backend.latest()
-        if self.signature(f) != self.key:
-            raise ValueError("机器人状态已变化")
-        name, args = msg["name"], msg["arguments"]
+        cur_sig = self.signature(f)
+        if cur_sig != self.key:
+            # In duplex_control mode, allow concurrent left/right arm & hand steering within same epoch/grasp.
+            hard_mismatch = (
+                not concurrent_ok
+                or cur_sig[0] != self.key[0]  # session_id
+                or cur_sig[1] != self.key[1]  # epoch
+                or cur_sig[8] != self.key[8]  # paused
+                or cur_sig[9] != self.key[9]  # grasp.object_id
+                or cur_sig[10] != self.key[10]  # grasp revision
+            )
+            if hard_mismatch:
+                raise ValueError("机器人状态已变化")
+        if self.duplex_control and name in DUPLEX_FIELDS:
+            if not isinstance(args, dict) or not args.keys() <= DUPLEX_FIELDS[name]:
+                raise ValueError("双工工具参数无效")
+            if f.execution.paused:
+                raise ValueError("已暂停")
+            if name == "grip":
+                side = args.get("arm", "right")
+                if side not in ("left", "right"):
+                    raise ValueError("手臂无效")
+                if args.get("posture"):
+                    act = {"op": "hand_posture", "arm": side, "posture": args["posture"]}
+                    if "strength" in args:
+                        act["strength"] = args["strength"]
+                    if "duration" in args:
+                        act["duration"] = args["duration"]
+                elif "gap" in args:
+                    act = {"op": "grip", "arm": side, "gap": args["gap"]}
+                    if "duration" in args:
+                        act["duration"] = args["duration"]
+                else:
+                    raise ValueError("需要开度 gap 或手型 posture")
+                res = self.backend.steer(self.envelope(f, act))
+                if not res.accepted:
+                    raise ValueError(res.reason)
+                now = self.backend.latest()
+                return {"accepted": True, "arm": side, **self._live_telemetry(now)}
+            if name in ("dual_reach", "bimanual_move"):
+                epoch = self.coordinator.live_primitive(f, dict(args, op=name), self.live_id)
+                self.corrected(epoch)
+                now = self.backend.latest()
+                self.owned = (now.epoch, now.execution.action_id)
+                return {
+                    "accepted": True,
+                    "phase": now.robot.get("primitive"),
+                    **self._live_telemetry(now),
+                }
+            if name == "locomote":
+                if args.get("object"):
+                    act = {"op": "navigate", "object": args["object"]}
+                elif any(k in args for k in ("forward", "right", "turn", "x", "y", "yaw")):
+                    act = {"op": "drive", **{k: v for k, v in args.items() if k in ("forward", "right", "turn", "x", "y", "yaw")}}
+                else:
+                    act = {"op": "body", **{k: v for k, v in args.items() if k in ("lift", "waist", "duration")}}
+                epoch = self.coordinator.live_primitive(f, act, self.live_id)
+                self.corrected(epoch)
+                now = self.backend.latest()
+                self.owned = (now.epoch, now.execution.action_id)
+                return {"accepted": True, **self._live_telemetry(now)}
         fields = BIMANUAL_FIELDS if self.bimanual else FIELDS
         if self.physical_ops and name in PHYSICAL_FIELDS:
             if not isinstance(args, dict) or not args.keys() <= PHYSICAL_FIELDS[name] | {
@@ -306,7 +482,10 @@ class LiveContext:
             self.corrected(epoch)
             now = self.backend.latest()
             self.owned = (now.epoch, now.execution.action_id)
-            return {"accepted": True, "phase": now.robot["primitive"]}
+            out = {"accepted": True, "phase": now.robot["primitive"]}
+            if self.duplex_control:
+                out.update(self._live_telemetry(now))
+            return out
         if name not in fields or not isinstance(args, dict) or not args.keys() <= fields[name]:
             raise ValueError("工具参数无效")
         if "arm" in args and args["arm"] not in ("left", "right"):
@@ -373,4 +552,7 @@ class LiveContext:
                     self.arm_revisions.pop(side, None)
             else:
                 self.owned = (now.epoch, now.execution.action_id)
-        return {"accepted": True}
+        out = {"accepted": True}
+        if self.duplex_control:
+            out.update(self._live_telemetry(self.backend.latest()))
+        return out

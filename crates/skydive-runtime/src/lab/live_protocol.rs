@@ -1,6 +1,11 @@
 use serde_json::{json, Value};
 use skydive_providers::live::Capabilities;
-pub const MODELS: [&str; 3] = ["gemini-live-duplex-1", "gemini-4-live", "gpt-realtime-2.1"];
+pub const MODELS: [&str; 4] = [
+    "gemini-live-1",
+    "gemini-live-duplex-1",
+    "gemini-4-live",
+    "gpt-realtime-2.1",
+];
 pub const STAMP: [&str; 6] = [
     "live_id",
     "generation",
@@ -40,6 +45,9 @@ pub fn capabilities(v: &Value) -> Capabilities {
         bimanual: v["capabilities"]
             .as_array()
             .is_some_and(|xs| xs.iter().any(|x| x == "bimanual")),
+        duplex_control: v["capabilities"]
+            .as_array()
+            .is_some_and(|xs| xs.iter().any(|x| x == "duplex_control")),
     }
 }
 
@@ -78,7 +86,7 @@ pub fn parse(line: &str) -> Option<Value> {
             || !list
                 .as_array()?
                 .iter()
-                .all(|x| x == "bimanual" || x == "physical_ops")
+                .all(|x| x == "bimanual" || x == "physical_ops" || x == "duplex_control")
         {
             return None;
         }
@@ -108,7 +116,7 @@ pub fn parse(line: &str) -> Option<Value> {
             MODELS.contains(&v["model"].as_str()?)
                 && matches!(
                     v["audio_mode"].as_str().unwrap_or("off"),
-                    "off" | "pipe" | "device"
+                    "off" | "pipe" | "device" | "auto"
                 )
                 && v["live_id"]
                     .as_str()

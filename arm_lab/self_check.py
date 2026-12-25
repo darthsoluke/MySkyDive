@@ -25,18 +25,23 @@ def check(window, bin_dir):
     assert not window.voice.isChecked() and window.live is None
     probe = subprocess.run(
         [str(program), "lab-live"],
-        input='{"v":1,"op":"live_providers"}\n{"v":1,"op":"live_providers","capabilities":["bimanual"]}\n',
+        input=(
+            '{"v":1,"op":"live_providers"}\n'
+            '{"v":1,"op":"live_providers","capabilities":["bimanual"]}\n'
+            '{"v":1,"op":"live_providers","capabilities":["bimanual","physical_ops","duplex_control"]}\n'
+        ),
         capture_output=True,
         encoding="utf8",
         timeout=15,
         check=True,
     )
-    default, dual = map(json.loads, probe.stdout.splitlines())
-    assert len(default["models"]) == window.live_model.count() == 3
+    default, dual, full_duplex = map(json.loads, probe.stdout.splitlines())
+    assert len(default["models"]) == window.live_model.count() == 4
     assert len(default["tools"]) == 11 and set(dual["tools"]) - set(default["tools"]) == {
         "move",
         "handoff",
     }
+    assert len(full_duplex["tools"]) == 25
     import cv2
 
     sample = np.zeros((12, 24, 3), "u1")

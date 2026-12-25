@@ -5,7 +5,7 @@ mod gemini_live;
 mod openai_realtime;
 mod protocol;
 mod transport;
-pub use capabilities::{valid_physical, Capabilities, PHYSICAL, TOOLS};
+pub use capabilities::{valid_duplex_tool, valid_physical, Capabilities, DUPLEX_TOOLS, PHYSICAL, TOOLS};
 pub use transport::Session;
 #[cfg(test)]
 mod tests;

@@ -375,6 +375,7 @@ class SkillRuntime:
         self.active = self.head = None
         self.interrupted_side = None
         self.channels = {}
+        self.hand_channels = {}
         self.base = None
         self.redirected = False
         self.target_id = None
@@ -488,6 +489,16 @@ class SkillRuntime:
             if self.base.tick >= self.base.total:
                 self.base = None
                 self.arbiter.release("motion")
+        if self.hand_channels:
+            for side, ch in list(self.hand_channels.items()):
+                hand = c.hands[side]
+                ch["tick"] += 1
+                u = min(1.0, ch["tick"] / ch["total"])
+                s = u * u * u * (10.0 - 15.0 * u + 6.0 * u * u)
+                hand.ctrl = ch["start"] + (ch["target"] - ch["start"]) * s
+                if ch["tick"] >= ch["total"]:
+                    self.hand_channels.pop(side, None)
+                    self.arbiter.release(side + "_hand")
         if not self.channels:
             if (
                 (c.busy or self.base)
@@ -533,6 +544,8 @@ class SkillRuntime:
     def group(a):
         if arm_group(a):
             return arm_group(a)
+        if a.get("op") in ("grip", "hand_posture"):
+            return a.get("arm", "right") + "_hand"
         return {
             "support": "support",
             "gaze": "head",
@@ -545,6 +558,8 @@ class SkillRuntime:
         from primitives import handles, is_free_contact
 
         if is_free_contact(a):
+            if a.get("op") in ("bimanual_move", "dual_reach"):
+                return ("left_arm", "right_arm", "left_hand", "right_hand")
             arm = a.get("arm", "right")
             return (arm + "_arm", arm + "_hand")
         if handles(self.c, a) and a["op"] not in (
@@ -727,6 +742,40 @@ class SkillRuntime:
                     raise ValueError("非法头部参数")
                 self.admit(cmd)
                 self.head = skill
+            elif op in ("grip", "hand_posture"):
+                from hand_postures import posture_angles_deg
+                from sharpa_control import pinch
+
+                side = a.get("arm", "right")
+                if c.paused:
+                    raise ValueError("已暂停")
+                if c.handoff is not None:
+                    raise ValueError("交接中禁止直接改动手型")
+                hand = c.hands[side]
+                if op == "hand_posture" or a.get("posture"):
+                    hand.independent(True)
+                    target = np.clip(
+                        np.radians(posture_angles_deg(a["posture"], a.get("strength", 1.0))),
+                        hand.low,
+                        hand.high,
+                    )
+                else:
+                    gap = float(a.get("gap", 44.0))
+                    if not np.isfinite(gap) or not 0.0 <= gap <= 94.0:
+                        raise ValueError("开度越界")
+                    hand.independent(False)
+                    hand.gap_mm = gap
+                    target = np.clip(pinch(gap * 0.5), hand.low, hand.high)
+                dur = float(a.get("duration", 0.22))
+                total = max(1, round(dur / c.m.opt.timestep))
+                self.admit(cmd)
+                self.hand_channels[side] = {
+                    "start": hand.ctrl.copy(),
+                    "target": target,
+                    "tick": 0,
+                    "total": total,
+                }
+                c.emit("hand_updated", arm=side, op=op, revision=self.arbiter.revision(side + "_hand"))
             elif op == "external_target":
                 self.admit(cmd)
                 c.tray.drag(c, a["target_mm"])

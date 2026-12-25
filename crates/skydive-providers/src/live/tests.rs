@@ -135,7 +135,7 @@ async fn exercise(model: Model, caps: Capabilities) {
         let declarations = match model {
             Model::OpenAi => &setup["session"]["tools"],
             Model::Gemini => &setup["setup"]["tools"][0]["functionDeclarations"],
-            Model::Duplex => &setup["tools"],
+            Model::GeminiV1 | Model::Duplex => &setup["tools"],
         };
         assert_eq!(declarations.as_array().unwrap().len(), caps.names().len());
         let reach = &declarations[3]["parameters"]["properties"];
@@ -148,6 +148,12 @@ async fn exercise(model: Model, caps: Capabilities) {
             Model::Gemini => {
                 assert_eq!(setup["setup"]["model"], "models/gemini-4-live");
                 json!({"setupComplete":{}})
+            }
+            Model::GeminiV1 => {
+                assert_eq!(setup["event_type"], "interaction.create");
+                assert_eq!(setup["model"], "gemini-live-1");
+                assert_eq!(setup["generation_config"]["thinking_level"], "minimal");
+                json!({"event_type":"interaction.created"})
             }
             Model::Duplex => {
                 assert_eq!(setup["event_type"], "interaction.create");
@@ -178,7 +184,7 @@ async fn exercise(model: Model, caps: Capabilities) {
                     json!({"toolCall":{"functionCalls":[{"id":id,"name":name,"args":args}]}}),
                     json!({"serverContent":{"interrupted":true}}),
                 ),
-                Model::Duplex => (
+                Model::GeminiV1 | Model::Duplex => (
                     json!({"event_type":"function_call","call_id":id,"name":name,"arguments":args}),
                     json!({"event_type":"output.interrupted"}),
                 ),
@@ -263,11 +269,13 @@ async fn bimanual_negotiation_all_models() {
     let enabled = Capabilities {
         bimanual: true,
         physical_ops: false,
+        duplex_control: false,
     };
     timeout(Duration::from_secs(15), async {
         tokio::join!(
             exercise(Model::OpenAi, enabled),
             exercise(Model::Gemini, enabled),
+            exercise(Model::GeminiV1, enabled),
             exercise(Model::Duplex, enabled),
         );
     })
@@ -281,16 +289,51 @@ async fn physical_models() {
         let caps = Capabilities {
             bimanual,
             physical_ops: true,
+            duplex_control: false,
         };
         assert_eq!(caps.names().len(), if bimanual { 21 } else { 19 });
         timeout(Duration::from_secs(20), async {
             tokio::join!(
                 exercise(Model::OpenAi, caps),
                 exercise(Model::Gemini, caps),
+                exercise(Model::GeminiV1, caps),
                 exercise(Model::Duplex, caps)
             );
         })
         .await
         .unwrap();
     }
+}
+
+#[tokio::test]
+async fn full_duplex_control_25_tools_and_v1_barge_in() {
+    let caps = Capabilities {
+        bimanual: true,
+        physical_ops: true,
+        duplex_control: true,
+    };
+    assert_eq!(caps.names().len(), 25);
+    assert!(caps.permits(
+        "dual_reach",
+        &json!({"context_version":1,"left_x":300,"left_y":-100,"left_z":160,"right_x":-100,"right_y":-100,"right_z":160,"allow_contact":true,"limit_n":20})
+    ));
+    assert!(caps.permits(
+        "grip",
+        &json!({"context_version":1,"arm":"left","posture":"hook","strength":1.1})
+    ));
+    assert!(caps.permits(
+        "bimanual_move",
+        &json!({"context_version":1,"direction":[0,0,1],"distance_mm":80,"squeeze_n":3.5})
+    ));
+    assert!(caps.permits(
+        "locomote",
+        &json!({"context_version":1,"forward":300,"turn":15})
+    ));
+    assert!(!caps.permits("grip", &json!({"context_version":1,"arm":"left"})));
+    let text_barge = gemini_duplex::encode_v1(&json!({"op":"live_text","text":"左手停下右手继续"}));
+    assert_eq!(text_barge[0]["event_type"], "input");
+    assert_eq!(text_barge[0]["mode"], "immediate");
+    timeout(Duration::from_secs(10), exercise(Model::GeminiV1, caps))
+        .await
+        .unwrap();
 }

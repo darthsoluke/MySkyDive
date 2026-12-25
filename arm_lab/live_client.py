@@ -13,7 +13,8 @@ from sensor_runtime import SensorClient
 from visual_servo import VisualServo
 
 MODELS = {
-    "Gemini Live Duplex 1": "gemini-live-duplex-1",
+    "Gemini Live 1（推荐·中英超快）": "gemini-live-1",
+    "Gemini Live Duplex 1（全双工音视）": "gemini-live-duplex-1",
     "Gemini 4 Live": "gemini-4-live",
     "OpenAI Realtime 2.1": "gpt-realtime-2.1",
 }
@@ -32,9 +33,11 @@ def jpeg(frame):
 class LiveClient(QObject):
     event = pyqtSignal(object)
 
-    def __init__(self, program, context, model):
+    def __init__(self, program, context, model, *, audio_mode="auto"):
         super().__init__()
         self.context = context
+        self.model = model
+        self.frame_interval = 0.42 if model == "gpt-realtime-2.1" else 1.02
         self.out = Queue(64)
         self.done = threading.Event()
         self.stopped = threading.Event()
@@ -55,8 +58,8 @@ class LiveClient(QObject):
                 "op": "live_open",
                 "model": model,
                 "live_id": context.live_id,
-                "audio_mode": "device",
-                "capabilities": ["bimanual","physical_ops"],
+                "audio_mode": audio_mode,
+                "capabilities": ["bimanual", "physical_ops", "duplex_control"],
                 "generation": 1,
             }
         )
@@ -77,6 +80,13 @@ class LiveClient(QObject):
             self.out.put_nowait(msg)
         except Full:
             self.event.emit({"type": "error", "message": "实时发送拥塞"})
+
+    def send_text(self, text: str) -> bool:
+        """Send an immediate user instruction directly over the hot Live WebSocket."""
+        if not self.online.is_set() or not self.header or self.model == "gemini-live-duplex-1":
+            return False
+        self.send(dict(op="live_text", **self.header, text=text))
+        return True
 
     def capture(self):
         while not self.online.wait(0.05):
@@ -145,7 +155,7 @@ class LiveClient(QObject):
                     frame = self.sensor.last if self.sensor else None
                     if frame is None or frame.age_ms > 100:
                         continue
-                    due = time.monotonic() + 1.05
+                    due = time.monotonic() + self.frame_interval
                     msg = dict(
                         op="live_frame",
                         **self.header,

@@ -627,3 +627,88 @@ def bimanual_move(c, step):
         c.wbc.reset("right")
         c.collision.allow(c, "left", None)
         c.collision.allow(c, "right", None)
+
+
+def dual_reach(c, step):
+    """Synchronized 500 Hz dual-arm 6D reach moving left and right arms together in one call."""
+    start_l = c.wbc.pose(c, "left").copy()
+    start_r = c.wbc.pose(c, "right").copy()
+    goal_l = np.array(
+        [
+            float(step["left_x"]),
+            float(step["left_y"]),
+            float(step["left_z"]),
+            float(step.get("left_roll", start_l[3])),
+            float(step.get("left_pitch", start_l[4])),
+            float(step.get("left_yaw", start_l[5])),
+        ],
+        dtype=float,
+    )
+    goal_r = np.array(
+        [
+            float(step["right_x"]),
+            float(step["right_y"]),
+            float(step["right_z"]),
+            float(step.get("right_roll", start_r[3])),
+            float(step.get("right_pitch", start_r[4])),
+            float(step.get("right_yaw", start_r[5])),
+        ],
+        dtype=float,
+    )
+    allow_contact = bool(step.get("allow_contact", False))
+    limit_n = float(step.get("limit_n", 22.0))
+
+    dist_l = float(np.linalg.norm(goal_l[:3] - start_l[:3]))
+    dist_r = float(np.linalg.norm(goal_r[:3] - start_r[:3]))
+    ang_l = float(np.max(np.abs(goal_l[3:] - start_l[3:])))
+    ang_r = float(np.max(np.abs(goal_r[3:] - start_r[3:])))
+    default_dur = max(0.32, max(dist_l, dist_r) / 260.0, max(ang_l, ang_r) / 110.0)
+    duration = float(step.get("duration", default_dur))
+    dt = c.m.opt.timestep
+    ticks = max(1, int(np.ceil(duration / dt)))
+
+    if allow_contact:
+        c.collision.allow_distal(c, "left", limit_n, c.seq + ticks + 500)
+        c.collision.allow_distal(c, "right", limit_n, c.seq + ticks + 500)
+
+    c.primitive.enter("Execute")
+    peak_l = 0.0
+    peak_r = 0.0
+    try:
+        for i in range(ticks):
+            u = (i + 1) / ticks
+            s = u * u * u * (10.0 - 15.0 * u + 6.0 * u * u)
+            p_l = start_l + (goal_l - start_l) * s
+            p_r = start_r + (goal_r - start_r) * s
+            c.wbc.step(c, {"left": p_l, "right": p_r}, c.body_axes)
+            yield None
+            if allow_contact:
+                fl = float(np.linalg.norm(_measured_force(c, "left")))
+                fr = float(np.linalg.norm(_measured_force(c, "right")))
+                peak_l = max(peak_l, fl)
+                peak_r = max(peak_r, fr)
+                if fl > limit_n or fr > limit_n:
+                    raise ValueError("Blocked · 接触超力")
+
+        for _ in range(25):
+            c.wbc.step(c, {"left": goal_l, "right": goal_r}, c.body_axes)
+            yield None
+        c.primitive.enter("Verify")
+    finally:
+        peak_l = max(peak_l, float(np.linalg.norm(_measured_force(c, "left"))))
+        peak_r = max(peak_r, float(np.linalg.norm(_measured_force(c, "right"))))
+        c.primitive.last = {
+            "op": "dual_reach",
+            "arm": "both",
+            "object": step.get("object"),
+            "peak_n": float(max(peak_l, peak_r)),
+            "left_peak_n": float(peak_l),
+            "right_peak_n": float(peak_r),
+            "left_tcp_mm": c.wbc.pose(c, "left")[:3].round(2).tolist(),
+            "right_tcp_mm": c.wbc.pose(c, "right")[:3].round(2).tolist(),
+        }
+        c.wbc.reset("left")
+        c.wbc.reset("right")
+        if allow_contact:
+            c.collision.allow(c, "left", None)
+            c.collision.allow(c, "right", None)

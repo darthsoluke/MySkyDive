@@ -294,9 +294,11 @@ class Lab(QMainWindow):
         self.prompt.setMaxLength(1200)
         self.prompt.returnPressed.connect(self.submit)
         line.addWidget(self.prompt, 1)
-        self.voice = button(line, "语音", self.toggle_voice, "voice")
+        self.voice = button(line, "全双工", self.toggle_voice, "voice")
         self.voice.setCheckable(True)
-        self.voice.setToolTip("仅开启后使用麦克风和机器人视角。Esc 关闭并急停")
+        self.voice.setToolTip(
+            "开启后通过热 WebSocket 实时全双工控制双臂与灵巧手（支持语音与聊天框直发即时改道，无麦克风自动切纯文字+视觉；Esc 急停）"
+        )
         self.live_model = QComboBox()
         self.live_model.setAccessibleName("实时模型")
         self.live_model.setFixedWidth(168)
@@ -414,11 +416,18 @@ class Lab(QMainWindow):
             self.close_live()
             self.trace.add("实时", message)
             self.status(message, True)
+        elif kind == "audio_status":
+            has_mic = bool(msg.get("mic"))
+            self.trace.add("全双工", "语音+文字双通道就绪" if has_mic else "无麦克风，已启用纯文字+视觉全双工")
+            if self.live and self.live.online.is_set():
+                self.tracks.set_live("全双工·语音" if has_mic else "全双工·文本")
         elif kind == "connected":
             if ctx.connect(msg["generation"], msg["capabilities"]):
-                self.tracks.set_live("在线")
+                self.tracks.set_live("全双工在线")
                 self.trace.add(
-                    "实时", self.live_model.currentText() + (" · 双臂" if ctx.bimanual else "")
+                    "实时",
+                    self.live_model.currentText()
+                    + (" · 双臂全双工" if ctx.duplex_control else (" · 双臂" if ctx.bimanual else "")),
                 )
                 self.publish_live()
         elif kind == "context_rejected":
@@ -812,6 +821,14 @@ class Lab(QMainWindow):
             return
         if not text:
             return
+        if self.live and self.live.online.is_set():
+            self.publish_live()
+            if self.live.send_text(text):
+                self.prompt.clear()
+                self.trace.add("全双工直发", text)
+                self.signal.push(text)
+                self.status("全双工实时响应中…")
+                return
         if not self.profiles:
             self.status("正在读取模型配置，请稍候。")
             return
@@ -1307,6 +1324,89 @@ class Lab(QMainWindow):
         ]
         self.select("bottle")
         self.execute(plan, "local", 0, "双手真五指交接：琥珀瓶 右→左→C区")
+
+    def demo_bimanual_choreography(self):
+        if self.cell.busy or self.pending:
+            return
+        self.reset()
+        plan = [
+            {
+                "op": "dual_reach",
+                "left_x": 380.0,
+                "left_y": -110.0,
+                "left_z": 165.0,
+                "right_x": -110.0,
+                "right_y": -110.0,
+                "right_z": 165.0,
+                "duration": 0.75,
+                "allow_contact": True,
+                "limit_n": 20.0,
+            },
+            {"op": "hand_posture", "arm": "left", "posture": "power_wrap", "duration": 0.28},
+            {"op": "hand_posture", "arm": "right", "posture": "hook", "duration": 0.28},
+            {
+                "op": "bimanual_move",
+                "direction": [0.0, 0.0, 1.0],
+                "distance_mm": 85.0,
+                "speed_mm_s": 85.0,
+                "squeeze_n": 3.0,
+                "limit_n": 22.0,
+            },
+            {
+                "op": "bimanual_move",
+                "left_direction": [-1.0, 0.0, 0.0],
+                "left_distance_mm": 65.0,
+                "right_direction": [1.0, 0.0, 0.0],
+                "right_distance_mm": 65.0,
+                "speed_mm_s": 85.0,
+                "limit_n": 22.0,
+            },
+            {"op": "hand_posture", "arm": "left", "posture": "open", "duration": 0.25},
+            {"op": "hand_posture", "arm": "right", "posture": "open", "duration": 0.25},
+        ]
+        self.execute(plan, "local", 0, "双手 500 Hz 同步协同：双臂对位 → 22-DoF 手型 → 同步夹升与配合")
+        self.status("正在演示双手 500 Hz 同步协同操作（工具栏「力矢量」可查看实时接触力）")
+
+    def demo_dual_drawer_interact(self):
+        if self.cell.busy or self.pending:
+            return
+        self.reset()
+        self.select("case_1_top")
+        plan = [
+            {"op": "navigate", "object": "case_1_top"},
+            {"op": "hand_posture", "arm": "right", "posture": "hook", "duration": 0.25},
+            {
+                "op": "reach",
+                "arm": "right",
+                "x": 3075.0,
+                "y": 2474.0,
+                "z": 95.0,
+                "allow_contact": True,
+                "limit_n": 24.0,
+                "duration": 0.8,
+            },
+            {
+                "op": "reach",
+                "arm": "right",
+                "x": 3075.0,
+                "y": 2519.0,
+                "z": 0.0,
+                "allow_contact": True,
+                "limit_n": 25.0,
+                "duration": 0.55,
+            },
+            {
+                "op": "compliant_move",
+                "arm": "right",
+                "direction": [0.0, -1.0, 0.0],
+                "distance_mm": 210.0,
+                "speed_mm_s": 120.0,
+                "limit_n": 30.0,
+                "mobile_follow": True,
+            },
+        ]
+        self.execute(plan, "local", 0, "全屋任意抽屉真物理拉出（无宏指令 + 钩手 + 全身柔顺退让）")
+        self.status("正在用通用接触原语真实拉开 1 号柜上抽屉（看 3D 粉色接触力矢量）")
 
     def workstations(self):
         task_menu(self)

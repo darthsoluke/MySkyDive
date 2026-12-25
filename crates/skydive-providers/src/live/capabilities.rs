@@ -17,7 +17,9 @@ pub const POLICY:&str="Operate the simulated robot only on user orders. Use obse
 pub struct Capabilities {
     pub bimanual: bool,
     pub physical_ops: bool,
+    pub duplex_control: bool,
 }
+pub const DUPLEX_TOOLS: [&str; 4] = ["grip", "dual_reach", "bimanual_move", "locomote"];
 pub const PHYSICAL: [&str; 8] = [
     "approach_contact",
     "compliant_move",
@@ -187,6 +189,110 @@ pub fn valid_physical(name: &str, args: &Value) -> bool {
     })
 }
 
+pub fn valid_duplex_tool(name: &str, args: &Value) -> bool {
+    let Some(map) = args.as_object() else {
+        return false;
+    };
+    let finite = |v: &Value| v.as_f64().is_some_and(f64::is_finite);
+    let vec3 = |v: &Value, nonzero: bool| {
+        v.as_array().is_some_and(|a| {
+            a.len() == 3
+                && a.iter().all(|x| x.as_f64().is_some_and(f64::is_finite))
+                && (!nonzero || a.iter().any(|x| x.as_f64().unwrap().abs() > 1e-8))
+        })
+    };
+    match name {
+        "grip" => {
+            let has_target = map.contains_key("gap") || map.contains_key("posture");
+            has_target
+                && map.iter().all(|(k, v)| match k.as_str() {
+                    "context_version" => v.is_u64(),
+                    "arm" => matches!(v.as_str(), Some("left" | "right")),
+                    "gap" => v.as_f64().is_some_and(|g| (0.0..=94.0).contains(&g)),
+                    "posture" => matches!(
+                        v.as_str(),
+                        Some(
+                            "open"
+                                | "relaxed"
+                                | "pinch"
+                                | "hook"
+                                | "poke"
+                                | "palm_push"
+                                | "power_wrap"
+                                | "tripod"
+                        )
+                    ),
+                    "strength" => v.as_f64().is_some_and(|s| (0.2..=1.5).contains(&s)),
+                    "duration" => v.as_f64().is_some_and(|t| (0.02..=5.0).contains(&t)),
+                    _ => false,
+                })
+        }
+        "dual_reach" => {
+            ["left_x", "left_y", "left_z", "right_x", "right_y", "right_z"]
+                .iter()
+                .all(|k| map.get(*k).is_some_and(finite))
+                && map.iter().all(|(k, v)| match k.as_str() {
+                    "context_version" => v.is_u64(),
+                    "left_x" | "left_y" | "left_z" | "right_x" | "right_y" | "right_z" => {
+                        v.as_f64().is_some_and(|x| x.is_finite() && x.abs() <= 5000.0)
+                    }
+                    "left_roll" | "left_pitch" | "left_yaw" | "right_roll" | "right_pitch"
+                    | "right_yaw" => v.as_f64().is_some_and(|a| a.is_finite() && a.abs() <= 720.0),
+                    "duration" => v.as_f64().is_some_and(|t| (0.05..=20.0).contains(&t)),
+                    "allow_contact" => v.is_boolean(),
+                    "limit_n" => v.as_f64().is_some_and(|f| f > 0.0 && f <= 40.0),
+                    _ => false,
+                })
+        }
+        "bimanual_move" => {
+            let has_dir = map.get("direction").is_some_and(|v| vec3(v, true))
+                || map.get("left_direction").is_some_and(|v| vec3(v, true))
+                || map.get("right_direction").is_some_and(|v| vec3(v, true));
+            has_dir
+                && map.iter().all(|(k, v)| match k.as_str() {
+                    "context_version" => v.is_u64(),
+                    "object" => v.as_str().is_some_and(|s| !s.is_empty()),
+                    "direction" | "left_direction" | "right_direction" => vec3(v, true),
+                    "distance_mm" | "left_distance_mm" | "right_distance_mm" => {
+                        v.as_f64().is_some_and(|d| d.is_finite() && d.abs() <= 450.0)
+                    }
+                    "speed_mm_s" => v.as_f64().is_some_and(|s| (5.0..=250.0).contains(&s)),
+                    "squeeze_n" => v.as_f64().is_some_and(|f| (0.0..=15.0).contains(&f)),
+                    "left_force_n" | "right_force_n" => {
+                        v.as_f64().is_some_and(|f| (-15.0..=15.0).contains(&f))
+                    }
+                    "limit_n" => v.as_f64().is_some_and(|f| f > 0.0 && f <= 40.0),
+                    "stiffness" => v.as_f64().is_some_and(|s| (0.0..=5000.0).contains(&s)),
+                    _ => false,
+                })
+        }
+        "locomote" => {
+            let has_any = [
+                "object", "forward", "right", "turn", "x", "y", "yaw", "lift", "waist",
+            ]
+            .iter()
+            .any(|k| map.contains_key(*k));
+            let rel = map.contains_key("forward") || map.contains_key("right") || map.contains_key("turn");
+            let abs = map.contains_key("x") || map.contains_key("y") || map.contains_key("yaw");
+            has_any
+                && !(rel && abs)
+                && map.iter().all(|(k, v)| match k.as_str() {
+                    "context_version" => v.is_u64(),
+                    "object" => v.as_str().is_some_and(|s| !s.is_empty()),
+                    "forward" | "right" | "x" | "y" => {
+                        v.as_f64().is_some_and(|d| d.is_finite() && d.abs() <= 5000.0)
+                    }
+                    "turn" | "yaw" => v.as_f64().is_some_and(|a| a.is_finite() && a.abs() <= 360.0),
+                    "lift" => v.as_f64().is_some_and(|l| (0.0..=600.0).contains(&l)),
+                    "waist" => v.as_f64().is_some_and(|w| (-60.0..=60.0).contains(&w)),
+                    "duration" => v.as_f64().is_some_and(|t| (0.05..=20.0).contains(&t)),
+                    _ => false,
+                })
+        }
+        _ => false,
+    }
+}
+
 impl Capabilities {
     pub fn flags(self) -> Vec<&'static str> {
         let mut flags = vec![];
@@ -195,6 +301,9 @@ impl Capabilities {
         }
         if self.physical_ops {
             flags.push("physical_ops");
+        }
+        if self.duplex_control {
+            flags.push("duplex_control");
         }
         flags
     }
@@ -207,6 +316,9 @@ impl Capabilities {
         if self.physical_ops {
             tools.extend(PHYSICAL)
         }
+        if self.duplex_control {
+            tools.extend(DUPLEX_TOOLS)
+        }
         tools
     }
     pub fn policy(self) -> String {
@@ -216,6 +328,9 @@ impl Capabilities {
         }
         if self.physical_ops {
             text.push_str(" Use physical tools on observed IDs, or call object-free approach_contact, compliant_move, apply_wrench with a 3D direction and arm (left or right), or reach/move with allow_contact and limit_n to physically probe and manipulate room objects. slide opens or closes the drawer. Ask request_plan to inspect an open drawer before identifying contents, and for pick or place. Use observe to inspect nearby_geometry, active_contacts, stroke, angle and failure stage. Never infer success from acceptance.");
+        }
+        if self.duplex_control {
+            text.push_str(" You have direct ultra-fast full-duplex control of BOTH arms, hands, and base without waiting for request_plan: use dual_reach to move left and right arms simultaneously in one call (supports allow_contact and limit_n), grip(arm, gap or posture=open|relaxed|pinch|hook|poke|palm_push|power_wrap|tripod) to shape or open/close either 22-DoF hand immediately, bimanual_move(direction or left_direction/right_direction, squeeze_n) for synchronized two-handed carry/stabilize-and-pull, and locomote(object or forward/right/turn or x/y/yaw/lift/waist) to reposition G1 anywhere in the room. You may fire concurrent left+right arm or hand tool calls back-to-back without waiting; read live tcp_mm, left_tcp_mm, and active_contacts returned in every tool result and adapt immediately.");
         }
         text
     }
@@ -238,6 +353,9 @@ impl Capabilities {
         }
         if PHYSICAL.contains(&name) {
             return self.physical_ops && valid_physical(name, args);
+        }
+        if DUPLEX_TOOLS.contains(&name) {
+            return self.duplex_control && valid_duplex_tool(name, args);
         }
         if let Some(arm) = args.get("arm") {
             if !self.bimanual
@@ -294,6 +412,57 @@ impl Capabilities {
             ],
             "slow" => &[("speed_scale", "number")],
             "report" | "request_plan" => &[("text", "string")],
+            "grip" => &[
+                ("arm", "string"),
+                ("gap", "number"),
+                ("posture", "string"),
+                ("strength", "number"),
+                ("duration", "number"),
+            ],
+            "dual_reach" => &[
+                ("left_x", "number"),
+                ("left_y", "number"),
+                ("left_z", "number"),
+                ("right_x", "number"),
+                ("right_y", "number"),
+                ("right_z", "number"),
+                ("left_roll", "number"),
+                ("left_pitch", "number"),
+                ("left_yaw", "number"),
+                ("right_roll", "number"),
+                ("right_pitch", "number"),
+                ("right_yaw", "number"),
+                ("duration", "number"),
+                ("allow_contact", "boolean"),
+                ("limit_n", "number"),
+            ],
+            "bimanual_move" => &[
+                ("object", "string"),
+                ("direction", "array"),
+                ("left_direction", "array"),
+                ("right_direction", "array"),
+                ("distance_mm", "number"),
+                ("left_distance_mm", "number"),
+                ("right_distance_mm", "number"),
+                ("speed_mm_s", "number"),
+                ("squeeze_n", "number"),
+                ("left_force_n", "number"),
+                ("right_force_n", "number"),
+                ("limit_n", "number"),
+                ("stiffness", "number"),
+            ],
+            "locomote" => &[
+                ("object", "string"),
+                ("forward", "number"),
+                ("right", "number"),
+                ("turn", "number"),
+                ("x", "number"),
+                ("y", "number"),
+                ("yaw", "number"),
+                ("lift", "number"),
+                ("waist", "number"),
+                ("duration", "number"),
+            ],
             _ => &[],
         };
         let mut props = json!({"context_version":{"type":"integer"}});
@@ -325,6 +494,13 @@ impl Capabilities {
             if name == "request_release" {
                 props["target_id"] = json!({"type":"string"})
             }
+        }
+        if name == "grip" {
+            props["arm"] = json!({"type":"string","enum":["left","right"]});
+            props["posture"] = json!({"type":"string","enum":["open","relaxed","pinch","hook","poke","palm_push","power_wrap","tripod"]});
+        }
+        if name == "dual_reach" {
+            required.extend(["left_x", "left_y", "left_z", "right_x", "right_y", "right_z"]);
         }
         if PHYSICAL.contains(&name) {
             if !is_object_optional(name) {

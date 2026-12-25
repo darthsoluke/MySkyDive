@@ -35,7 +35,8 @@ class BridgeTests(unittest.TestCase):
         p, end = run({"op": "live_providers"}, {"op": "live_close"})
         self.assertEqual(p["v"], 1)
         self.assertEqual(
-            set(p["models"]), {"gemini-4-live", "gemini-live-duplex-1", "gpt-realtime-2.1"}
+            set(p["models"]),
+            {"gemini-live-1", "gemini-4-live", "gemini-live-duplex-1", "gpt-realtime-2.1"},
         )
         self.assertEqual(end["type"], "closed")
 

@@ -12,8 +12,9 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{interval, timeout, Duration, Instant, MissedTickBehavior};
 
 fn credential(model: &str) -> String {
-    if model == MODELS[2] {
-        return std::env::var("OPENAI_API_KEY").unwrap_or_default();
+    if model == "gpt-realtime-2.1" {
+        let cfg = GuiConfig::load_or_default().unwrap_or_default().0;
+        return profile(&cfg, &load_env_credentials(), ProviderVendor::OpenAi).api_key;
     }
     let cfg = GuiConfig::load_or_default().unwrap_or_default().0;
     profile(&cfg, &load_env_credentials(), ProviderVendor::Gemini).api_key
@@ -58,7 +59,7 @@ async fn socket(model: String, key: String, mut wire: Wire) {
         {
             return;
         }
-        let mut video = interval(Duration::from_secs(1));
+        let mut video = interval(Duration::from_millis(400));
         video.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             let packet = tokio::select! {
@@ -139,13 +140,11 @@ impl Bridge {
         if key.trim().is_empty() {
             return Err("Live API key unavailable");
         }
-        let device = if v["audio_mode"] == "device" {
-            Some(
-                LiveAudio::open(if model == MODELS[2] { 24000 } else { 16000 })
-                    .map_err(|_| "Audio device unavailable")?,
-            )
-        } else {
-            None
+        let sample_rate = if model == "gpt-realtime-2.1" { 24000 } else { 16000 };
+        let device = match v["audio_mode"].as_str().unwrap_or("off") {
+            "device" => Some(LiveAudio::open(sample_rate).map_err(|_| "Audio device unavailable")?),
+            "auto" => LiveAudio::open(sample_rate).ok(),
+            _ => None,
         };
         let (commands, rx) = mpsc::channel(64);
         let (audio, a) = tokio::sync::broadcast::channel(12);
@@ -177,7 +176,7 @@ impl Bridge {
             incoming,
             job,
             last_audio: Instant::now(),
-            duplex: model == MODELS[0],
+            duplex: model == "gemini-live-duplex-1",
             stream: Value::Null,
             played: 0,
         })
@@ -300,8 +299,11 @@ impl Bridge {
                 self.out(error());
                 return true;
             }
-            for e in self.registry.drain() {
-                self.out(e)
+            let hard_fence = !self.caps.duplex_control || v["epoch"] != self.state["epoch"];
+            if hard_fence {
+                for e in self.registry.drain() {
+                    self.out(e)
+                }
             }
             let generation = self.state["generation"].clone();
             self.advertised = true;
@@ -314,7 +316,18 @@ impl Bridge {
             ));
             return self.send(v);
         }
-        if !matches(&v, &self.state) {
+        let stamp_ok = if self.caps.duplex_control
+            && matches!(
+                v["op"].as_str(),
+                Some("live_tool_result" | "live_frame" | "live_text" | "live_audio")
+            ) {
+            v["live_id"] == self.state["live_id"]
+                && v["generation"] == self.state["generation"]
+                && v["epoch"] == self.state["epoch"]
+        } else {
+            matches(&v, &self.state)
+        };
+        if !stamp_ok {
             self.out(error());
             return true;
         }
@@ -426,7 +439,11 @@ pub async fn serve() -> anyhow::Result<()> {
         }
         if v["op"] == "live_open" && active.is_none() {
             match Bridge::open(&v) {
-                Ok(b) => active = Some(b),
+                Ok(b) => {
+                    let has_mic = b.device.is_some();
+                    b.out(json!({"type":"audio_status","mic":has_mic}));
+                    active = Some(b);
+                }
                 Err(message) => {
                     emit(tagged(json!({"type":"error","message":message}), &state));
                     emit(tagged(json!({"type":"closed"}), &state));
