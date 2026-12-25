@@ -37,7 +37,7 @@ try {
     foreach ($f in $assets) {
         $extra+=@('--add-data',"$(Resolve-Path arm_lab/$f);.")
     }
-    & $py -m PyInstaller --windowed --onedir --name $name --specpath target --distpath $Distribution --workpath target\py-build @extra --collect-binaries mujoco --collect-binaries glfw --exclude-module PySide6 --exclude-module PyQt5 --exclude-module tkinter --exclude-module matplotlib $entry
+    & $py -m PyInstaller --noconfirm --windowed --onedir --name $name --specpath target --distpath $Distribution --workpath target\py-build @extra --collect-binaries mujoco --collect-binaries glfw --exclude-module PySide6 --exclude-module PyQt5 --exclude-module tkinter --exclude-module matplotlib $entry
     if ($LASTEXITCODE) {throw 'PyInstaller build failed'}
     $bundle=Resolve-Path "$Distribution/$name/_internal"
     # Keep a single copy of each shared MSVC library, choosing the newer runtime over Qt's private one.
