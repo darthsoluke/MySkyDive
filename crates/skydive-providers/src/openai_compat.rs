@@ -341,6 +341,9 @@ impl ModelProvider for OpenAiCompatProvider {
                 };
 
                 for ev in events {
+                    if tx.is_closed() {
+                        return;
+                    }
                     if !saw_first_token
                         && matches!(
                             ev,
@@ -871,6 +874,141 @@ impl SseDslBridge {
 mod tests {
     use super::*;
     use skydive_protocol::{CommandOp, CoordAxis, SkydiveCommand};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::time::{timeout, Duration};
+
+    fn local_api(listener: &TcpListener) -> OpenAiCompatProvider {
+        let mut api = OpenAiCompatProvider::new(
+            ProviderSpec::new(ProviderVendor::DeepSeek, "local"),
+            format!("http://{}", listener.local_addr().unwrap()),
+            None,
+        )
+        .unwrap()
+        .with_simulator_prompt("test");
+        api.client = reqwest::Client::builder().no_proxy().build().unwrap();
+        api
+    }
+
+    async fn read_post(socket: &mut TcpStream) {
+        let mut data = Vec::new();
+        while !data.ends_with(b"\r\n\r\n") {
+            data.push(socket.read_u8().await.unwrap());
+        }
+        let headers = String::from_utf8(data).unwrap().to_lowercase();
+        assert!(headers.starts_with("post "));
+        let length = headers
+            .lines()
+            .find_map(|s| s.strip_prefix("content-length: "))
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        socket.read_exact(&mut vec![0; length]).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn dropping_stream_disconnects_stalled_sse_reader() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = local_api(&listener);
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            read_post(&mut socket).await;
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").await.unwrap();
+            assert_eq!(socket.read(&mut [0; 1]).await.unwrap(), 0);
+        });
+        let stream = api
+            .stream_turn(ModelTurnInput::from_prompt("cancel"))
+            .await
+            .unwrap();
+        tokio::task::yield_now().await;
+        drop(stream);
+        timeout(Duration::from_secs(1), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn normal_completion_drains_trailing_body_and_reuses_socket() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = local_api(&listener).with_simulator_prompt("test");
+        let (drained, ready) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            read_post(&mut socket).await;
+            let body = "data: [DONE]\n\n";
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n",
+                body.len() + 1
+            );
+            socket.write_all(headers.as_bytes()).await.unwrap();
+            socket.write_all(body.as_bytes()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            socket.write_all(b"\n").await.unwrap();
+            drained.send(()).unwrap();
+            read_post(&mut socket).await;
+            socket.write_all(headers.as_bytes()).await.unwrap();
+            socket.write_all(body.as_bytes()).await.unwrap();
+            socket.write_all(b"\n").await.unwrap();
+        });
+        timeout(Duration::from_secs(3), async {
+            let mut stream = api
+                .stream_turn(ModelTurnInput::from_prompt("one"))
+                .await
+                .unwrap();
+            assert!(matches!(
+                stream.next().await,
+                Some(Ok(ModelStreamEvent::Done { .. }))
+            ));
+            ready.await.unwrap();
+            assert!(stream.next().await.is_none());
+            let mut next = api
+                .clone()
+                .stream_turn(ModelTurnInput::from_prompt("two"))
+                .await
+                .unwrap();
+            assert!(matches!(
+                next.next().await,
+                Some(Ok(ModelStreamEvent::Done { .. }))
+            ));
+            server.await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn received_post_is_not_replayed_when_peer_closes() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = local_api(&listener);
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            read_post(&mut socket).await;
+            drop(socket);
+            assert!(timeout(Duration::from_secs(1), listener.accept())
+                .await
+                .is_err());
+        });
+        assert!(matches!(
+            api.stream_turn(ModelTurnInput::from_prompt("one")).await,
+            Err(ProviderError::Http(_))
+        ));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn refused_connection_exhausts_only_setup_retries() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = local_api(&listener);
+        drop(listener);
+        let start = Instant::now();
+        assert!(matches!(
+            api.stream_turn(ModelTurnInput::from_prompt("retry")).await,
+            Err(ProviderError::Connect(_))
+        ));
+        assert!(start.elapsed() >= Duration::from_millis(600));
+    }
 
     #[test]
     fn simulator_image_and_prompt_use_vendor_wire_format() {

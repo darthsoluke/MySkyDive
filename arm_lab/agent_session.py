@@ -3,12 +3,16 @@
 import base64
 import time
 from io import BytesIO
+from uuid import uuid4
 
 from PIL import Image
 
 
 class Session:
-    def __init__(self, prompt, provider, view, closed, model=None):
+    def __init__(self, prompt, provider, view, closed, model=None, *, epoch=0):
+        self.session_id = uuid4().hex
+        self.epoch = epoch
+        self.observation_seq = 0
         self.prompt = prompt
         self.provider = provider
         self.model = model
@@ -70,7 +74,14 @@ class Session:
                 objects.append(o)
             else:
                 objects.append({k: o[k] for k in ("id", "name", "role")})
+        self.observation_seq += 1
         payload = {
+            "op": "plan",
+            "kind": "foreground",
+            "session_id": self.session_id,
+            "epoch": self.epoch,
+            "observation_seq": self.observation_seq,
+            "action_id": len(self.steps) + 1,
             "provider": self.provider,
             "model": self.model,
             "prompt": self.prompt,
