@@ -6,6 +6,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from agent_session import Session
@@ -30,6 +31,45 @@ class Dexterity(unittest.TestCase):
             self.cell.advance(16)
         self.assertFalse(self.cell.busy)
         self.assertIsNone(self.cell.error)
+
+    def test_fold_left_idle_phases(self):
+        c = self.cell
+        for idle in range(16):
+            with self.subTest(idle=idle):
+                c.reset()
+                c.workspace(True)
+                c.advance(idle)
+                c.start([{"op": "fold", "object": "shirt", "part": "left"}])
+                carried = False
+                for _ in range(500):
+                    if not c.busy:
+                        break
+                    c.advance(8)
+                    carried |= c.shirt.attached and c.status == "折叠左袖"
+                self.assertIsNone(c.error)
+                self.assertFalse(c.busy)
+                self.assertTrue(carried)
+                self.assertFalse(c.shirt.attached)
+
+    def test_bad_witness_preserves_pinch_state(self):
+        c = self.cell
+        c.workspace(True)
+        hand, shirt = c.hands["right"], c.shirt
+        anchor = shirt.positions[0] + [0, 0, 11]
+        for closed in (False, True):
+            shirt.step(0, anchor, closed)
+            self.assertEqual(shirt.attached, closed)
+            for distance in (0.0, 0.002, 0.009):
+
+                def displaced(model, data, a, b, limit, pair, gap=distance):
+                    pair[:] = 0.5
+                    return gap
+
+                with patch("garment.mj.mj_geomDistance", side_effect=displaced):
+                    shirt.step_hand(0.008, hand)
+                self.assertEqual(shirt._closed, closed)
+                self.assertEqual(shirt.attached, closed)
+                np.testing.assert_array_equal(shirt._tcp, anchor)
 
     def test_driver_feedback(self):
         driver = [sys.executable, str(Path(__file__).with_name("twin_driver.py").resolve())]

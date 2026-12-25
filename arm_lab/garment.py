@@ -83,11 +83,25 @@ class Garment:
     def step_hand(self, dt, hand):
         # Opposing points of the actual elastomer convex hulls. Hysteresis
         # keeps the cloth anchor through small contact solver oscillations.
-        tips = hand.sensors
+        tips = hand.sensors[:2]
         pair = np.empty(6)
-        gap = mj.mj_geomDistance(hand.m, hand.d, tips[0], tips[1], 0.2, pair) * 1000
+        gap = mj.mj_geomDistance(hand.m, hand.d, tips[0], tips[1], 0.2, pair)
+        centres = hand.d.geom_xpos[tips]
+        offsets = pair.reshape(2, 3) - centres
+        radii = hand.m.geom_rbound[tips]
+        if (
+            not np.isfinite(gap)
+            or gap == 0
+            or gap >= 0.2
+            or not np.all(np.einsum("ij,ij->i", offsets, offsets) <= (radii + 1e-6) ** 2)
+        ):
+            # A degenerate GJK query can put both witnesses outside the pads.
+            # Keep integrating cloth without introducing a pinch or release edge.
+            anchor = self._tcp if self._tcp is not None else centres.mean(axis=0) * 1000
+            self.step(dt, anchor, self._closed)
+            return
         anchor = (pair[:3] + pair[3:]) * 500
-        self.step(dt, anchor, gap <= (7.0 if self.attached else 3.5))
+        self.step(dt, anchor, gap * 1000 <= (7.0 if self.attached else 3.5))
 
     def fold_path(self, part):
         """Five TCP waypoints with the Wave pinch centre offset in table mm."""

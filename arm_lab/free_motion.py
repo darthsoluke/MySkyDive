@@ -210,6 +210,7 @@ class FreeMotion:
         yield from self.gripper.aperture("right", gap, duration)
 
     def drive(self):
+        previous_axes = self.body_axes
         previous_shift, previous_rotation = self.shift, self.shoulder_rotation
         if self.active is not None:
             try:
@@ -219,6 +220,7 @@ class FreeMotion:
         # Joint velocities omit translation/rotation of the kinematic mount.
         before = self.tcp
         self.skills.tick_head()
+        self.skills.tick_arms(previous_axes)
         self.gripper.regulate()
         if previous_rotation is self.shoulder_rotation:
             mj.mj_step(self.m, self.d)

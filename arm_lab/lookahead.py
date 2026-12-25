@@ -52,7 +52,8 @@ class Lookahead:
         target = e.expected
         op = (e.active_action or {}).get("op")
         if (
-            op not in PREDICTABLE
+            bool(snapshot.robot.get("arm_channels"))
+            or op not in PREDICTABLE
             or not target
             or e.state != State.EXECUTING
             or e.paused
@@ -91,6 +92,8 @@ class Lookahead:
     @staticmethod
     def safe(plan, held):
         if len(plan) != 1:
+            return False
+        if "arm" in plan[0]:
             return False
         op = plan[0].get("op")
         return op in ("wait", "drive", "navigate") or (

@@ -66,7 +66,11 @@ class SimulationBackend:
         self.process = subprocess.Popen(
             [*args, "--runtime-worker"],
             env=dict(
-                os.environ, MSD_RUNTIME_ADDRESS=self.listener.address, MSD_RUNTIME_KEY=key.hex()
+                os.environ,
+                OPENBLAS_NUM_THREADS="1",
+                MKL_NUM_THREADS="1",
+                MSD_RUNTIME_ADDRESS=self.listener.address,
+                MSD_RUNTIME_KEY=key.hex(),
             ),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -169,7 +173,7 @@ class SimulationBackend:
 
         if isinstance(action, ActionEnvelope):
             return self._send("steer", action)
-        if action["op"] == "stop":
+        if action["op"] == "stop" and "arm" not in action:
             return self.stop()
         from skill_runtime import SkillRuntime
 
@@ -177,7 +181,7 @@ class SimulationBackend:
         group = SkillRuntime.group(action)
         locks = (
             resources(f.execution.active_action or {"op": "wait"})
-            if action["op"] in ("slow", "amend", "hold", "cancel")
+            if "arm" not in action and action["op"] in ("slow", "amend", "hold", "cancel")
             else resources(action)
         )
         cmd = ActionEnvelope.create(

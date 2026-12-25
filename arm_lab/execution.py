@@ -132,6 +132,8 @@ class Execution:
             self.emit("prefetch_discarded", reason=reason)
 
     def commit_candidate(self, candidate):
+        if self.skills.channels or self.skills.base:
+            return CommitResult(False, "在线技能运行中")
         from lookahead import Lookahead
 
         if candidate.revision is not None and candidate.revision != self.skills.arbiter.revision(
@@ -224,6 +226,7 @@ class Execution:
                 self.action_id += 1
             self.guard.check(action)
             if action["op"] in (
+                "stop",
                 "slow",
                 "hold",
                 "cancel",
@@ -233,6 +236,11 @@ class Execution:
                 "maintain_grasp",
             ):
                 raise ValueError("请使用在线控制接口")
+            for side in self.skills.channels:
+                if side + "_arm" in resources(action):
+                    raise ValueError("请先取消该侧的在线手臂目标")
+            if self.skills.base and "base" in resources(action):
+                raise ValueError("底盘通道忙")
             owner = self.gripper.side if self.held else "right"
             if owner + "_hand" in resources(action):
                 self.skills.arbiter.release("grasp")
@@ -245,7 +253,7 @@ class Execution:
             yield from self._single([action])
             if self.pending_halt:
                 return
-            self.skills.arbiter.release("motion")
+            self.skills.arbiter.release(self.skills.group(action))
             if self.held or self.world.carried or self.shirt.attached:
                 self.skills.admit(
                     self.skills.envelope(
@@ -256,6 +264,13 @@ class Execution:
                         CommandSource.SKILL,
                     )
                 )
+            if self.skills.interrupted_side:
+                self.emit(
+                    "action_failed", action=self.action, reason="单侧动作已中止", state=self.state()
+                )
+                self.skills.interrupted_side = None
+                self.action = None
+                return
             self._last_completed = self.action_id
             self.emit(
                 "action_finished", action=self.action, state=self.state(), start_reading=start
@@ -275,6 +290,10 @@ class Execution:
         self.active = self._plan = self.measuring = None
         self.skills.arbiter.revoke_all()
         self.skills.head = None
+        self.skills.channels.clear()
+        self.skills.interrupted_side = None
+        self.skills.base = None
+        self.wbc.reset()
         self.gripper.interrupted()
         self.releasing = False
         self.tray.stop()
@@ -404,6 +423,8 @@ class Execution:
     def forecast_motion(self, step):
         """Only the last deterministic segment of a single action can issue a forecast."""
         self.expected = None
+        if self.skills.channels or self.skills.base or "arm" in step:
+            return
         if not self.single or self.fabric or self.dex.mode or self.world.moving or self.measuring:
             return
         from lookahead import PREDICTABLE

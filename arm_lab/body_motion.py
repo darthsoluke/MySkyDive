@@ -60,6 +60,28 @@ class BodyMotion(WaveControl):
         twist = np.empty(6)
         mj.mju_mat2Quat(quat, rotation.ravel())
         mj.mju_quat2Vel(twist[3:], quat, dt)
+        if self.skills.channels:
+            # Batch the contact Jacobian bias for a moving base. One constraint
+            # row per axis for the elliptic cone, including torsional contacts.
+            contacts = d.contact
+            on = self._on_mount[contacts.geom]
+            signs = on[:, 1] - on[:, 0]
+            ix = np.flatnonzero((signs != 0) & (contacts.efc_address >= 0))
+            if ix.size:
+                p = contacts.pos[ix]
+                velocity = (self.shift + (p - previous_shift) @ rotation.T - p) / dt
+                frames = contacts.frame[ix].reshape(-1, 3, 3)
+                local = np.empty((ix.size, 6))
+                local[:, :3] = np.einsum("ijk,ik->ij", frames, velocity)
+                local[:, 3:] = frames @ twist[3:]
+                local *= signs[ix, None]
+                offsets = np.arange(6)
+                mask = offsets < contacts.dim[ix, None]
+                rows = (contacts.efc_address[ix, None] + offsets)[mask]
+                d.efc_vel[rows] += local[mask]
+                d.efc_aref[rows] -= d.efc_KBIP[rows, 1] * local[mask]
+            mj.mj_step2(m, d)
+            return
         for c in d.contact:
             a, b = c.geom
             sign = self._on_mount[b] - self._on_mount[a]

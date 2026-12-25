@@ -115,9 +115,14 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
         self.reset_execution()
         self.skills = SkillRuntime(self)
         self.guard = ActionConstraints(self)
+        from collision_guard import CollisionGuard
+        from whole_body_control import WholeBodyController
+
         self.tray = TrackingTray(self)
         self.m.geom_contype[self.tray.geom] = 1
         self.m.geom_conaffinity[self.tray.geom] = 3
+        self.collision = CollisionGuard(self)
+        self.wbc = WholeBodyController(self)
         self._catalog_version = None
         self._cube_key = None
 
@@ -262,6 +267,8 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
     def state(self):
         return {
             "tcp_mm": self.tcp.round(1).tolist(),
+            "arm_channels": self.skills.arm_state(),
+            "left_orientation_deg": self.wbc.pose(self, "left")[3:].round(2).tolist(),
             "gap_mm": round(float(self.gap), 1),
             "held": "shirt" if self.shirt.attached else self.held or self.world.carried,
             **self.mobility_state(),
@@ -336,7 +343,9 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             ):
                 raise ValueError("头部控制通道忙")
             self.forecast_motion(action)
-            if action["op"] == "hand":
+            if "arm" in action and action["op"] in ("move", "reach", "track"):
+                self.active = self.skills.planned_arm(action)
+            elif action["op"] == "hand":
                 self.active = self.hand_action(action)
             elif action["op"] == "body" or action.get("arm") == "left":
                 self.active = self.body_action(action)
@@ -573,10 +582,14 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             raise ValueError(f"{item.name}倾倒，无法垂直夹取")
         side = self.action.get("arm", "right")
         self.status = f"夹取{item.name}"
+        self.collision.allow(self, side, key)
         self.active = self.gripper.pick(
             key, side, self.action.get("strategy"), item.grasp + 6, CLEAR
         )
-        yield None
+        try:
+            yield None
+        finally:
+            self.collision.allow(self, side, None)
         if self.held != key or self.position(key)[2] < item.height / 2 + 70:
             raise ValueError("未能稳定抬升物品")
 
@@ -786,6 +799,9 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
                 else:
                     self._next()
         except ValueError as exc:
+            # Do not leave an infeasible position demand on the arm servos.
+            for arm in self.jmap.arms.values():
+                self.d.ctrl[arm.arm.ctrl] = self.d.qpos[arm.arm.qpos]
             self._fail(str(exc))
 
     def advance(self, ticks):

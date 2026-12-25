@@ -8,7 +8,13 @@ from body_motion import BODY_AXES
 from execution import CommitResult, HaltRequest
 from free_motion import NEUTRAL, _orientation
 from g1 import ORIGIN, WORLD
-from intent_arbiter import ActionEnvelope, CommandSource, IntentArbiter, resources
+from intent_arbiter import (
+    ActionEnvelope,
+    CommandSource,
+    IntentArbiter,
+    arm_group,
+    resources,
+)
 from mobility import BASE, _Floor
 
 
@@ -276,17 +282,199 @@ class HoldSkill:
         yield from c.brake()
 
 
+class ArmChannel(Segment):
+    """One Cartesian reference, with unwrapped angles and its own clock."""
+
+    def __init__(self, c, a):
+        self.side = a["arm"]
+        start = c.wbc.pose(c, self.side)
+        self.kind = a["op"]
+        self.target_id = a.get("target_id")
+        self.target_revision = a.get("target_revision")
+        self.offset = vector(a.get("delta_position_mm", (0, 0, 0)), 3)
+        self.tracking = self.kind == "track"
+        if self.tracking:
+            goal = start.copy()
+            goal[:3] = c.guard.release.target(self.target_id) + self.offset
+        elif self.kind == "hold":
+            goal = start.copy()
+        else:
+            goal = np.array(
+                [a[k] for k in "xyz"] + [a.get(k, 0.0) for k in ("roll", "pitch", "yaw")], float
+            )
+        # Leave bandwidth for the joint controller and passive load.
+        duration = a.get("duration") or max(
+            0.4, np.linalg.norm(goal[:3] - start[:3]) / 190, np.max(abs(goal[3:] - start[3:])) / 95
+        )
+        super().__init__(
+            start,
+            goal,
+            duration,
+            [LIMITS["tcp_derivatives_mm"]] * 3 + [LIMITS["arm_derivatives_deg"]] * 3,
+            c.m.opt.timestep,
+        )
+        self.settling = 0
+
+    def edit(self, c, a):
+        scale = a.get("speed_scale", self.scale)
+        if a["op"] == "slow" and "speed_scale" not in a:
+            raise ValueError("未指定速度")
+        goal = self.goal.copy()
+        if "target_id" in a:
+            goal[:3] = c.guard.release.target(a["target_id"])
+            self.target_id = a["target_id"]
+            self.target_revision = a["target_revision"]
+        if "delta_position_mm" in a:
+            goal[:3] += reference(
+                c, a.get("reference_frame", "robot_base"), self.target_id
+            ) @ vector(a["delta_position_mm"], 3)
+        c.guard.cartesian(self.side, goal)
+        if self.tracking:
+            self.offset = goal[:3] - c.guard.release.target(self.target_id)
+        self.retarget(goal, max(0.18, (self.total - self.tick) * self.dt * self.scale / scale))
+        self.scale = scale
+        self.settling = 0
+
+    def advance(self, c):
+        if self.tracking:
+            from visual_servo import advance
+
+            c.guard.release.target(self.target_id)
+            if (
+                self.target_id != "tracking_tray"
+                and c.guard.release.observation.revision != self.target_revision
+            ):
+                raise ValueError("跟踪对象版本失效")
+            return advance(
+                self,
+                c.d.site(c.jmap.side(self.side).tcp_site).xpos * 1000,
+                c.guard.release.observation,
+            )
+        if self.tick >= self.total:
+            self.settling += 1
+            return self.goal
+        return self.sample(c.gripper.speed)
+
+
 class SkillRuntime:
     def __init__(self, c):
         self.c = c
         self.arbiter = IntentArbiter()
         self.active = self.head = None
+        self.interrupted_side = None
+        self.channels = {}
+        self.base = None
         self.redirected = False
         self.target_id = None
 
+    def arm_state(self):
+        return {
+            side: {
+                "op": ch.kind,
+                "target": ch.goal.tolist(),
+                "progress": ch.tick / ch.total,
+                "revision": self.arbiter.revision(side + "_arm"),
+            }
+            for side, ch in self.channels.items()
+        }
+
+    def planned_arm(self, action):
+        c = self.c
+        side = action["arm"]
+        ch = ArmChannel(c, action)
+        # Install the channel during admission. A cancellation before the
+        # first tick must not be overwritten by deferred generator setup.
+        self.channels[side] = ch
+        return self.wait_arm(side)
+
+    def wait_arm(self, side):
+        c = self.c
+        while side in self.channels:
+            ch = self.channels[side]
+            c.progress = ch.tick / ch.total
+            if ch.settling >= 45:
+                err = c.wbc.pose(c, side) - ch.goal
+                if np.linalg.norm(err[:3]) < 2 and np.max(abs((err[3:] + 180) % 360 - 180)) < 1:
+                    break
+                if ch.settling > 500:
+                    raise ValueError("手臂未能在安全范围内到位")
+            yield
+        self.channels.pop(side, None)
+        c.wbc.reset(side)
+        if side == "right":
+            c.p = c.tcp.copy()
+
+    def steer_arm(self, cmd):
+        c = self.c
+        a = cmd.action
+        side = a["arm"]
+        op = a["op"]
+        group = side + "_arm"
+        owner = self.arbiter.locks.get(group)
+        if c.paused and op not in ("stop", "cancel"):
+            raise ValueError("已暂停")
+        if owner and owner[0] != group:
+            raise ValueError("手臂已被其他任务占用")
+        old = self.channels.get(side)
+        primary = c.action and arm_group(c.action) == group
+        if primary and op in ("hold", "cancel", "stop"):
+            c.trim = True
+            self.interrupted_side = side
+        if op in ("cancel", "stop"):
+            self.admit(cmd)
+            self.channels.pop(side, None)
+            self.arbiter.release(group)
+            c.wbc.reset(side)
+            if side == "right":
+                c.p = c.tcp.copy()
+        else:
+            if op in ("amend", "slow"):
+                if old is None:
+                    raise ValueError("手臂没有活动目标")
+                ch = copy(old)
+                ch.edit(c, a)
+            else:
+                ch = ArmChannel(c, a)
+                if old and op != "hold":
+                    ch.x, ch.v, ch.a = old.x, old.v, old.a
+                    ch.retarget(ch.goal, ch.duration)
+            self.admit(cmd)
+            self.channels[side] = ch
+            if op == "track" and ch.target_id == "tracking_tray":
+                c.guard.release.required = True
+        c.expected = None
+        c.discard_candidate("手臂目标已改变")
+        c.emit("arm_updated", arm=side, op=op, revision=self.arbiter.revision(group))
+
+    def tick_arms(self, previous_axes):
+        c = self.c
+        if self.base:
+            self.base.apply(c)
+            if self.base.tick >= self.base.total:
+                self.base = None
+                self.arbiter.release("motion")
+        if not self.channels:
+            if c.busy or self.base:
+                c.collision.protect(c)
+            return
+        targets = {}
+        for side, ch in self.channels.items():
+            try:
+                targets[side] = ch.advance(c)
+            except ValueError:
+                if not ch.tracking:
+                    raise
+                c.emit("tracking_lost", arm=side, reobserve=True)
+                self.steer_arm(self.envelope({"op": "hold", "arm": side}, CommandSource.SKILL))
+                targets[side] = self.channels[side].goal
+        c.wbc.step(c, targets, previous_axes)
+        if "right" in targets:
+            c.p = c.tcp.copy()
+            c._vertical = False
+
     def envelope(self, action, source=CommandSource.HUMAN):
         c = self.c
-        if action.get("op") == "stop":
+        if action.get("op") == "stop" and "arm" not in action:
             source = CommandSource.STOP
         group = self.group(action)
         locks = self.locks(action)
@@ -303,6 +491,8 @@ class SkillRuntime:
 
     @staticmethod
     def group(a):
+        if arm_group(a):
+            return arm_group(a)
         return {
             "gaze": "head",
             "external_target": "tray",
@@ -311,6 +501,8 @@ class SkillRuntime:
         }.get(a["op"], "motion")
 
     def locks(self, a):
+        if arm_group(a):
+            return resources(a)
         if a["op"] in ("amend", "slow", "cancel", "hold"):
             return tuple(k for k, (owner, _) in self.arbiter.locks.items() if owner == "motion")
         return resources(a)
@@ -356,7 +548,9 @@ class SkillRuntime:
         a = cmd.action
         op = a.get("op")
         try:
-            if op == "stop":
+            if op == "stop" and (
+                "arm" not in a or cmd.source in (CommandSource.STOP, CommandSource.SAFETY)
+            ):
                 if cmd.source not in (CommandSource.STOP, CommandSource.SAFETY):
                     raise ValueError("无停止权限")
                 self.admit(cmd)
@@ -368,6 +562,31 @@ class SkillRuntime:
                 "target_revision"
             ):
                 raise ValueError("目标标识不一致")
+            if op == "drive":
+                if (
+                    c.paused
+                    or self.base
+                    or "base" in self.arbiter.locks
+                    or (c.busy and not arm_group(c.action or {"op": "wait"}))
+                ):
+                    raise ValueError("底盘通道忙")
+                if not set(a) <= {"op", "x", "y", "yaw", "duration", "expected_revision"}:
+                    raise ValueError("并发底盘只接受绝对位姿")
+                base = DriveSkill(c, a)
+                self.admit(cmd)
+                self.base = base
+                c._body_goal = c.body_axes.copy()
+                c._body_goal[base.indices] = base.goal
+                c.discard_candidate("底盘目标已改变")
+                c.expected = None
+                return CommitResult(True)
+            if arm_group(a):
+                if cmd.target_track_id is not None:
+                    c.guard.release.target(cmd.target_track_id)
+                    if cmd.target_revision != c.guard.release.observation.revision:
+                        raise ValueError("目标版本失效")
+                self.steer_arm(cmd)
+                return CommitResult(True)
             if cmd.source == CommandSource.SKILL and op in ("track", "reach", "request_release"):
                 from execution import ExecutionCommand
 
@@ -449,6 +668,8 @@ class SkillRuntime:
                 skill.retarget(goal, (skill.total - skill.tick) * skill.dt * skill.scale / scale)
                 skill.scale = scale
                 skill.sweep(c)
+                if isinstance(skill, MoveSkill) and "delta_position_mm" in a:
+                    c.guard.cartesian("right", goal)
                 self.admit(cmd)
                 if cmd.source == CommandSource.SKILL:
                     c.trim = True

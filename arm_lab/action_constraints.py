@@ -187,6 +187,11 @@ class ActionConstraints:
         ):
             raise ValueError("无效的五指抓取策略")
         if "arm" in step and op not in (
+            "slow",
+            "amend",
+            "hold",
+            "cancel",
+            "stop",
             "pick",
             "joints",
             "move",
@@ -235,6 +240,7 @@ class ActionConstraints:
             "cancel",
             "maintain_grasp",
             "request_release",
+            "stop",
         ) and not (internal and op == "_cast"):
             raise ValueError("未知动作")
         if step.get("arm", "right") not in ("left", "right"):
@@ -296,6 +302,7 @@ class ActionConstraints:
                 dist = np.degrees(abs(q - start)).max()
                 if internal:
                     self.sweep_joints(start, q, side)
+                    c.collision.check(c, side, q)
             else:
                 h = c.hands[side]
                 q = np.radians(vector(step.get("angles"), 22))
@@ -305,28 +312,37 @@ class ActionConstraints:
             if duration < min_duration(dist, LIMITS["arm_derivatives_deg"]):
                 raise ValueError("关节运动过快")
         if op in ("move", "reach", "track", "_cast"):
-            if step.get("arm", "right") != "right":
-                raise ValueError("本版笛卡尔运动仅支持右臂")
+            side = step.get("arm", "right")
             if op == "track":
                 self.release.target(step.get("target_id"))
                 if self.release.observation.revision != step.get("target_revision"):
                     raise ValueError("跟踪目标版本过期")
+                if "arm" in step:
+                    target = self.release.target(step["target_id"]) + vector(
+                        step.get("delta_position_mm", (0, 0, 0)), 3
+                    )
+                    self.cartesian(side, np.r_[target, c.wbc.pose(c, side)[3:]])
                 return
             goal = vector([step.get(k) for k in "xyz"], 3)
             angles = np.array([step.get(k, 0) for k in ("roll", "pitch", "yaw")])
             if np.max(abs(angles)) > 3600:
                 raise ValueError("腕部旋转越界")
-            self.joints(
-                c._solve(goal, WORLD @ c.shoulder_rotation.T @ _orientation(angles) @ NEUTRAL)
-            )
+            if "arm" in step or not internal:
+                self.cartesian(side, np.r_[goal, angles])
+            else:
+                self.joints(
+                    c._solve(goal, WORLD @ c.shoulder_rotation.T @ _orientation(angles) @ NEUTRAL)
+                )
             if (
                 op != "_cast"
                 and not internal
                 and duration
                 < max(
-                    min_duration(np.linalg.norm(goal - c.tcp), LIMITS["tcp_derivatives_mm"]),
                     min_duration(
-                        max(abs(angles - c.motion_state()["orientation_deg"])),
+                        np.linalg.norm(goal - c.wbc.pose(c, side)[:3]), LIMITS["tcp_derivatives_mm"]
+                    ),
+                    min_duration(
+                        max(abs(angles - c.wbc.pose(c, side)[3:])),
                         LIMITS["arm_derivatives_deg"],
                     ),
                 )
@@ -378,6 +394,14 @@ class ActionConstraints:
             and np.linalg.norm(step["delta_position_mm"]) > LIMITS["max_delta_mm"]
         ):
             raise ValueError("单次微调过大")
+
+    def cartesian(self, side, target):
+        c = self.c
+        if not np.isfinite(target).all() or abs(target[3:]).max() > 3600:
+            raise ValueError("末端目标无效")
+        q = c.wbc.solve(c, side, target)
+        self.joints(q)
+        c.collision.check(c, side, q)
 
     def sweep_joints(self, start, end, side):
         # FK queries on an isolated scratch state, never on the simulated robot.

@@ -32,7 +32,18 @@ RANK = dict(zip(CommandSource, Priority, strict=True))
 RESOURCES = frozenset(("base", "torso", "head", "left_arm", "right_arm", "left_hand", "right_hand"))
 
 
+ARM_OPS = frozenset(("move", "reach", "track", "amend", "slow", "hold", "cancel", "stop"))
+
+
+def arm_group(action):
+    if "arm" in action and action["op"] in ARM_OPS:
+        return action["arm"] + "_arm"
+    return None
+
+
 def resources(action):
+    if group := arm_group(action):
+        return (group,)
     op = action["op"]
     arm = action.get("arm", "right")
     if op == "gaze":

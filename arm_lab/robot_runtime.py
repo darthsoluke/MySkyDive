@@ -196,6 +196,35 @@ def main():
         gc.collect()
         gc.freeze()
         c = WetCell()
+        # Prioritize the control thread over frame serialization and vision.
+        if os.name == "nt":
+            import ctypes
+
+            kernel = ctypes.windll.kernel32
+            thread = ctypes.c_void_p(kernel.GetCurrentThread())
+            kernel.SetThreadPriority(thread, 2)
+            # On hybrid CPUs select the highest efficiency class (performance
+            # cores). Leave the rest of the application under normal scheduling.
+            import struct
+
+            size = ctypes.c_ulong()
+            kernel.GetSystemCpuSetInformation(None, 0, ctypes.byref(size), None, 0)
+            buf = ctypes.create_string_buffer(size.value)
+            if kernel.GetSystemCpuSetInformation(buf, size, ctypes.byref(size), None, 0):
+                classes = {}
+                offset = 0
+                while offset < size.value:
+                    length, kind, cpu, eff, flags, rank = struct.unpack_from(
+                        "<III6xBBB", buf, offset
+                    )
+                    if kind == 0 and not flags & 2:
+                        classes.setdefault((eff, rank), []).append(cpu)
+                    offset += length
+                if len(classes) > 1:
+                    ids = classes[max(classes)]
+                    kernel.SetThreadSelectedCpuSets(
+                        thread, (ctypes.c_ulong * len(ids))(*ids), len(ids)
+                    )
         c.worker = MotionWorker()
         try:
             run(c, normal, urgent, out, done)
