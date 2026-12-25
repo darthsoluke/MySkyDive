@@ -29,6 +29,7 @@ class RenderScene:
         self.local = rows[:, :16].reshape(-1, 4, 4).transpose(0, 2, 1)
         self.material_ids = rows[:, 16].astype("u4")
         self.groups = rows[:, 17].astype("u4")
+        self.tray_instances = self.groups == self.scene.tracking_group
         self.palette = np.asarray(self.scene.materials, dtype="f4")
         self.buffer = np.empty((2, H, W), "u4")
         self.garment = self.previous = None
@@ -64,6 +65,8 @@ class RenderScene:
         mats = np.ascontiguousarray((model[self.links] @ self.local)[:, :3, :])
         if self.visual:
             self.visual.apply(mats)
+            if self.garment is not None or self.visual.precision:
+                mats[self.tray_instances, 2, 3] = -300
             for i in range(4):
                 lamp = self.visual.objects[f"ceiling_light_{i + 1}"]
                 self.lamps[i] = lamp.power * (1.0 - lamp.damage)

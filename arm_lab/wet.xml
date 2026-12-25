@@ -67,6 +67,11 @@
         </body>
       </body>
     </body>
+    <body name="tracking_tray" pos=".085 -.205 .003">
+      <joint name="tray_x" type="slide" axis="1 0 0" range="-.205 .035" damping="12" armature="0"/>
+      <joint name="tray_y" type="slide" axis="0 1 0" range="-.005 .145" damping="12" armature="0"/>
+      <geom name="tray_support" type="box" size=".047 .039 .003" mass=".22" contype="1" conaffinity="3" friction="1.1 .005 .001"/>
+    </body>
   </worldbody>
   <actuator>
     <position joint="aux_q1" kp="1900" dampratio="1" />

@@ -1,0 +1,13 @@
+{
+  "scope": "simulation",
+  "arm_abs_deg": [360, 210, 540, 220, 540, 270, 3600],
+  "arm_derivatives_deg": [720, 12000, 700000],
+  "tcp_derivatives_mm": [1100, 6500, 360000],
+  "base_derivatives_mm": [1000, 1600, 32000],
+  "rotation_derivatives_deg": [120, 480, 6000],
+  "lift_derivatives_mm": [320, 1800, 24000],
+  "axis_min": [0, 0, -90, -20],
+  "axis_max": [550, 90, 90, 60],
+  "max_duration_s": 120,
+  "max_delta_mm": 120
+}

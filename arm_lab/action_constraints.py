@@ -1,0 +1,399 @@
+"""Control-side simulation envelope. No hardware limits are inferred here."""
+
+import json
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from free_motion import NEUTRAL, _orientation
+from g1 import WORLD
+from mobility import BASE, _Floor, _forward
+from tracking_tray import HALF, TOP, TRAY
+
+LIMITS = json.loads(Path(__file__).with_name("simulation_limits.json").read_text(encoding="utf8"))
+
+
+def vector(value, n):
+    arr = np.asarray(value)
+    if arr.shape != (n,) or arr.dtype.kind not in "iuf" or not np.isfinite(arr).all():
+        raise ValueError("向量维度或数值无效")
+    return arr.astype(float)
+
+
+def min_duration(distance, limits):
+    v, a, j = limits
+    return max(1.875 * distance / v, (5.774 * distance / a) ** 0.5, (60 * distance / j) ** (1 / 3))
+
+
+@dataclass(frozen=True, slots=True)
+class TargetObservation:
+    target_id: str
+    revision: int
+    frame_seq: int
+    capture_ns: int
+    position_mm: tuple
+    velocity_mm_s: tuple
+    valid: bool = True
+    support: bool = True
+    occupied: bool = False
+    rotation: tuple = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+
+
+class ReleaseGuard:
+    def __init__(self):
+        self.observation = None
+        self.frames = 0
+        self.required = False
+
+    def observe(self, obs):
+        now = time.monotonic_ns()
+        prev = self.observation
+        if prev and obs.frame_seq <= prev.frame_seq:
+            return False
+        vector(obs.position_mm, 3)
+        vector(obs.velocity_mm_s, 3)
+        rot = vector(obs.rotation, 9).reshape(3, 3)
+        if not np.allclose(rot.T @ rot, np.eye(3)) or np.linalg.det(rot) < 0:
+            raise ValueError("观测旋转无效")
+        fresh = 0 <= now - obs.capture_ns <= 100_000_000
+        consecutive = (
+            prev
+            and obs.frame_seq == prev.frame_seq + 1
+            and prev.target_id == obs.target_id
+            and prev.revision == obs.revision
+            and 0 < obs.capture_ns - prev.capture_ns <= 100_000_000
+        )
+        self.frames = (
+            ((self.frames if consecutive else 0) + 1)
+            if fresh
+            and obs.valid
+            and obs.support
+            and not obs.occupied
+            and np.linalg.norm(obs.velocity_mm_s) <= 15
+            else 0
+        )
+        self.observation = obs
+        return fresh and obs.valid
+
+    def target(self, target_id):
+        o = self.observation
+        if (
+            not o
+            or not o.valid
+            or o.target_id != target_id
+            or not 0 <= time.monotonic_ns() - o.capture_ns <= 100_000_000
+        ):
+            raise ValueError("需要重新观察目标")
+        return np.array(o.position_mm, float)
+
+    def check(self, c):
+        p = self.target(TRAY)
+        o = self.observation
+        tray = c.tray
+        if (
+            self.frames < 3
+            or o.revision != tray.revision
+            or not o.support
+            or o.occupied
+            or tray.target is not None
+            or np.linalg.norm(tray.velocity) > 15
+            or np.linalg.norm(o.velocity_mm_s) > 15
+            or abs(p[2] - TOP) > 2
+            or np.linalg.norm(p[:2] - tray.xy) > 8
+            or not c.held
+            or c.contact_count != 2
+            or c._lost
+            or c.held not in c.bodies
+        ):
+            raise ValueError("托盘移动、观测不足或持物不稳定")
+        obj = c.position(c.held)[:2]
+        if max(np.linalg.norm(p[:2] - obj), np.linalg.norm(tray.xy - obj)) > 8 or tray.supports(
+            c
+        ) != {c.held}:
+            raise ValueError("未确认物体与空托盘的承托接触")
+        for key in c.bodies:
+            if key != c.held and np.all(abs(c.position(key)[:2] - tray.xy) < np.array(HALF) + 24):
+                raise ValueError("托盘已被占用")
+
+    def before_open(self, c):
+        if not c.held:
+            return
+        if self.required or np.all(abs(c.position(c.held)[:2] - c.tray.xy) <= HALF):
+            self.required = True
+            try:
+                self.check(c)
+            except ValueError as exc:
+                c.emit("release_denied", reason=str(exc), reobserve=True)
+                raise
+
+
+class ActionConstraints:
+    def __init__(self, c):
+        self.c = c
+        self.release = ReleaseGuard()
+        self.arm = np.radians(LIMITS["arm_abs_deg"])
+
+    def check(self, step, internal=False):
+        c = self.c
+        if not isinstance(step, dict):
+            raise TypeError("动作格式无效")
+        op = step.get("op")
+        if op in (
+            "pick",
+            "transfer",
+            "return",
+            "weigh",
+            "optical",
+            "navigate",
+            "interact",
+            "place",
+            "fold",
+            "unfold",
+        ) and not step.get("object"):
+            raise ValueError("缺少物体")
+        if op == "transfer" and not step.get("target"):
+            raise ValueError("缺少放置目标")
+        if op == "place":
+            vector([step.get("x"), step.get("y"), step.get("z", 0)], 3)
+        if op == "interact" and not step.get("action"):
+            raise ValueError("缺少操作")
+        if op == "twist" and (
+            step.get("face") not in list("UDFBLR") or step.get("turns") not in (-2, -1, 1, 2)
+        ):
+            raise ValueError("魔方转角无效")
+        if op == "scramble" and (
+            type(step.get("count", 3)) is not int or not 1 <= step.get("count", 3) <= 20
+        ):
+            raise ValueError("打乱次数无效")
+        if op == "spin" and "degrees" not in step:
+            raise ValueError("缺少滚转角度")
+        if op == "drive" and (
+            any(k in step for k in ("x", "y", "yaw"))
+            == any(k in step for k in ("forward", "right", "turn"))
+        ):
+            raise ValueError("底盘坐标系无效")
+        if op == "body" and not any(
+            k in step for k in ("x", "y", "yaw", "lift", "waist", "head_yaw", "head_pitch")
+        ):
+            raise ValueError("缺少机身目标")
+        if "arm" in step and op not in (
+            "joints",
+            "move",
+            "hand",
+            "open",
+            "close",
+            "grip",
+            "reach",
+            "track",
+            "maintain_grasp",
+        ):
+            raise ValueError("动作不接受手臂字段")
+        if op not in (
+            "wait",
+            "drive",
+            "navigate",
+            "body",
+            "move",
+            "reach",
+            "track",
+            "joints",
+            "hand",
+            "open",
+            "close",
+            "grip",
+            "pick",
+            "place",
+            "transfer",
+            "return",
+            "weigh",
+            "optical",
+            "throw",
+            "drop",
+            "home",
+            "twist",
+            "spin",
+            "scramble",
+            "fold",
+            "unfold",
+            "interact",
+            "gaze",
+            "external_target",
+            "slow",
+            "amend",
+            "hold",
+            "cancel",
+            "maintain_grasp",
+            "request_release",
+        ) and not (internal and op == "_cast"):
+            raise ValueError("未知动作")
+        if step.get("arm", "right") not in ("left", "right"):
+            raise ValueError("手臂无效")
+        for k, v in step.items():
+            if k in (
+                "op",
+                "object",
+                "target",
+                "action",
+                "face",
+                "arm",
+                "part",
+                "target_id",
+                "reference_frame",
+            ):
+                if not isinstance(v, str):
+                    raise ValueError("标识无效")
+            elif k in ("delta_position_mm", "target_mm", "angles", "direction"):
+                vector(v, (22 if op == "hand" else 7) if k == "angles" else 3)
+            elif (
+                type(v) not in (int, float, np.float64, np.float32)
+                or not np.isfinite(v)
+                or abs(v) > 1e6
+            ):
+                raise ValueError("非法数值或参数")
+        if "object" in step and step["object"] not in c.world.objects:
+            raise ValueError("未知物体")
+        if step.get("object") == TRAY and op not in ("external_target", "navigate"):
+            raise ValueError("托盘只能受限拖动")
+        if step.get("target") and step["target"] not in c.world.objects:
+            raise ValueError("未知目标")
+        if op == "hand" and not step.get("arm"):
+            raise ValueError("未指定手")
+        if op in ("move", "reach") and not internal:
+            xyz = vector([step.get(k) for k in "xyz"], 3)
+            if -485 < xyz[0] < 595 and -400 < xyz[1] < 90 and xyz[2] < 0:
+                raise ValueError("目标在台面以下")
+        if not 0.05 <= step.get("speed_scale", 1) <= 1:
+            raise ValueError("速度比例越界")
+        if "duration" in step and not 0.002 <= step["duration"] <= LIMITS["max_duration_s"]:
+            raise ValueError("时长越界")
+        duration = step.get("duration", float("inf"))
+        if op == "wait" and not 0 <= step.get("seconds", -1) <= 120:
+            raise ValueError("等待时长越界")
+        if op == "external_target":
+            if c.fabric or c.dex.mode:
+                raise ValueError("请切换至实验台")
+            x, y, z = vector(step.get("target_mm"), 3)
+            if step.get("object") != TRAY or abs(x) > 120 or not -210 <= y <= -60 or z != TOP:
+                raise ValueError("托盘超出台面导轨")
+        if op in ("joints", "hand"):
+            side = step.get("arm", "right")
+            if op == "joints":
+                q = np.radians(vector(step.get("angles"), 7))
+                self.joints(q)
+                start = c.d.ctrl[:7] if side == "right" else c.d.ctrl[9:16]
+                dist = np.degrees(abs(q - start)).max()
+                if internal:
+                    self.sweep_joints(start, q, side)
+            else:
+                h = c.hands[side]
+                q = np.radians(vector(step.get("angles"), 22))
+                if (q < h.low - 1e-6).any() or (q > h.high + 1e-6).any():
+                    raise ValueError("指关节越界")
+                dist = np.degrees(abs(q - h.ctrl)).max()
+            if duration < min_duration(dist, LIMITS["arm_derivatives_deg"]):
+                raise ValueError("关节运动过快")
+        if op in ("move", "reach", "track", "_cast"):
+            if step.get("arm", "right") != "right":
+                raise ValueError("本版笛卡尔运动仅支持右臂")
+            if op == "track":
+                self.release.target(step.get("target_id"))
+                if self.release.observation.revision != step.get("target_revision"):
+                    raise ValueError("跟踪目标版本过期")
+                return
+            goal = vector([step.get(k) for k in "xyz"], 3)
+            angles = np.array([step.get(k, 0) for k in ("roll", "pitch", "yaw")])
+            if np.max(abs(angles)) > 3600:
+                raise ValueError("腕部旋转越界")
+            self.joints(
+                c._solve(goal, WORLD @ c.shoulder_rotation.T @ _orientation(angles) @ NEUTRAL)
+            )
+            if (
+                op != "_cast"
+                and not internal
+                and duration
+                < max(
+                    min_duration(np.linalg.norm(goal - c.tcp), LIMITS["tcp_derivatives_mm"]),
+                    min_duration(
+                        max(abs(angles - c.motion_state()["orientation_deg"])),
+                        LIMITS["arm_derivatives_deg"],
+                    ),
+                )
+            ):
+                raise ValueError("末端运动过快")
+        if op == "grip" and not 0 <= step.get("gap", -1) <= 94:
+            raise ValueError("夹持开度越界")
+        if op == "throw" and not 0 < step.get("speed", 1200) <= 1800:
+            raise ValueError("投掷速度越界")
+        if op in ("body", "drive", "gaze"):
+            x, y, yaw = c.body_axes[:3]
+            end = np.array([step.get("x", x), step.get("y", y)], float)
+            if op == "drive":
+                f = _forward(yaw)
+                end += step.get("forward", 0) * f + step.get("right", 0) * np.array([f[1], -f[0]])
+            if np.any(end != [x, y]):
+                floor = _Floor(c.obstacles, BASE + [x, y])
+                if not floor.clear(BASE + end) or (
+                    op == "body" and floor._limit(floor.start, BASE + end) <= 1
+                ):
+                    raise ValueError("底盘目标或路径与障碍物相交")
+                if duration + 1e-6 < min_duration(
+                    np.linalg.norm(end - [x, y]), LIMITS["base_derivatives_mm"]
+                ):
+                    raise ValueError("底盘移动过快")
+            axes = np.array(
+                [
+                    step.get(k, c.body_axes[3 + i])
+                    for i, k in enumerate(("lift", "waist", "head_yaw", "head_pitch"))
+                ]
+            )
+            if (axes < LIMITS["axis_min"]).any() or (axes > LIMITS["axis_max"]).any():
+                raise ValueError("机身关节越界")
+            if not internal:
+                dh = max(
+                    abs(step.get("yaw", yaw) - yaw),
+                    abs(step.get("turn", 0)),
+                    max(abs(axes[1:] - c.body_axes[4:])),
+                )
+                if duration < max(
+                    min_duration(dh, LIMITS["rotation_derivatives_deg"]),
+                    min_duration(abs(axes[0] - c.body_axes[3]), LIMITS["lift_derivatives_mm"]),
+                ):
+                    raise ValueError("机身移动过快")
+            if abs(step.get("yaw", yaw) - yaw) + abs(step.get("turn", 0)) > 3600:
+                raise ValueError("转向越界")
+        if (
+            "delta_position_mm" in step
+            and np.linalg.norm(step["delta_position_mm"]) > LIMITS["max_delta_mm"]
+        ):
+            raise ValueError("单次微调过大")
+
+    def sweep_joints(self, start, end, side):
+        # FK queries on an isolated scratch state, never on the simulated robot.
+        from copy import copy
+
+        import mujoco as mj
+
+        c = self.c
+        probe = copy(c.d)
+        index = c.m.joint("q1" if side == "right" else "aux_q1").qposadr[0]
+        site = c.m.site("tcp" if side == "right" else "aux_tcp")
+        wrist = site.bodyid[0]
+        size = c.m.geom("table").size
+        origin = c.m.geom("table").pos
+        count = max(1, int(np.ceil(np.degrees(abs(end - start)).max() / 4)))
+        for u in np.linspace(0.0, 1.0, count + 1):
+            probe.qpos[index : index + 7] = start + (end - start) * u
+            mj.mj_kinematics(c.m, probe)
+            tcp = probe.xpos[wrist] + probe.xmat[wrist].reshape(3, 3) @ site.pos
+            if np.all(abs(tcp[:2] - origin[:2]) < size[:2] + 0.01) and tcp[2] < 0.012:
+                raise ValueError("关节轨迹穿过台面")
+
+    def joint_duration(self, start, end, duration, minimum):
+        distance = float(np.degrees(abs(end - start)).max())
+        lower = min_duration(distance, LIMITS["arm_derivatives_deg"])
+        return max(lower, duration or minimum)
+
+    def joints(self, q):
+        if not np.isfinite(q).all() or (np.abs(q) > self.arm).any():
+            raise ValueError("仿真机械臂关节越界")

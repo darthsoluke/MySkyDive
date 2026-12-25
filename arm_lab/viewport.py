@@ -41,6 +41,7 @@ class Viewport(QWidget):
         self.setMouseTracking(True)
         self.hud = Highlights(self)
         self.drag = None
+        self.tray_drag = False
         self.keys = set()
         self.speed = 84.0
         self.turning = False
@@ -276,6 +277,11 @@ class Viewport(QWidget):
     def mousePressEvent(self, event):
         self.setFocus()
         self.approach = None
+        self.tray_drag = bool(
+            event.button() == Qt.MouseButton.LeftButton
+            and event.modifiers() & Qt.KeyboardModifier.AltModifier
+            and self.hit(event.position()) == "tracking_tray"
+        )
         self.drag = event.position()
         self.travelled = bool(self.keys)
         self.turning = False
@@ -284,6 +290,26 @@ class Viewport(QWidget):
         self.pointer = event.position()
         if self.drag is None:
             self.hud.set_hover(self.hit(self.pointer))
+            return
+        if self.tray_drag:
+            rect = self.bounds()
+            u = (event.position().x() - rect.x()) / rect.width() - 0.5
+            v = (event.position().y() - rect.y()) / rect.height() - 0.5
+            right, up, back = self.camera.basis()
+            ray = -back + 2 * math.tan(math.radians(self.camera.fov) / 2) * (
+                u * right - v * H / W * up
+            )
+            if abs(ray[2]) > 1e-6:
+                t = (79.6 - self.camera.eye[2]) / ray[2]
+                if t > 0:
+                    x, y, _ = self.camera.eye + t * ray
+                    self.cell.external_target(
+                        [
+                            float(np.clip(195 - 10 * y, -120, 120)),
+                            float(np.clip(365 - 10 * x, -210, -60)),
+                            6.0,
+                        ]
+                    )
             return
         delta = event.position() - self.drag
         if not self.turning and delta.manhattanLength() < 4:
@@ -298,6 +324,10 @@ class Viewport(QWidget):
         self.render_frame()
 
     def mouseReleaseEvent(self, event):
+        if self.tray_drag:
+            self.tray_drag = False
+            self.drag = None
+            return
         pt = event.position()
         self.pointer = pt
         self.hud.set_hover(self.hit(pt))

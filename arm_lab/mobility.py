@@ -213,14 +213,24 @@ class Mobility:
         }
 
     def _travel(self, route):
+        self.skills.redirected = False
         self.status = "底盘移动"
         self.route_points = np.vstack([BASE + self.body_axes[:2], *route]).round(3).tolist()
         for self.route_index, p in enumerate(route, start=1):
             x, y = p - BASE
             distance = np.linalg.norm([x, y] - self.body_axes[:2])
             if distance > 0.01:
-                duration = max(distance / 520.0, sqrt(5.78 * distance / 1500.0), 0.18)
+                from action_constraints import LIMITS, min_duration
+
+                duration = max(
+                    distance / 520.0,
+                    sqrt(5.78 * distance / 1500.0),
+                    0.18,
+                    min_duration(distance, LIMITS["base_derivatives_mm"]),
+                )
                 yield {"op": "body", "x": float(x), "y": float(y), "duration": float(duration)}
+                if self.skills.redirected:
+                    return
 
     def drive_base(self, step):
         x, y, yaw = self.body_axes[:3]
@@ -237,6 +247,8 @@ class Mobility:
         if route is None:
             raise ValueError("目标点被占用或通道不通，底盘未移动。靠近物体请用“驶向这里”。")
         yield from self._travel(route)
+        if self.skills.redirected:
+            return
         if abs(heading - yaw) > 1.0e-6:
             self.status = "底盘转向"
             yield {"op": "body", "yaw": float(heading)}
@@ -247,6 +259,8 @@ class Mobility:
                 self.status = "收起躯干"
                 yield {"op": "body", "waist": 0.0, "lift": float(max(300, self.body_axes[3]))}
             yield from self._travel(path)
+            if self.skills.redirected:
+                return
         turn = _delta(yaw - self.body_axes[2])
         if abs(turn) > 0.01:
             self.status = "底盘转向"

@@ -95,6 +95,7 @@ class Scene:
         worktop.build(self)
         self.tag()
         wet_room.build(self)
+        self.tracking_group = self.groups["tracking_tray"]
         self.cloth()
         import catch_bin
         from dexterity import register_props

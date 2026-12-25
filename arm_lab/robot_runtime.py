@@ -1,5 +1,6 @@
 """Process C. Only this process owns the live physics model."""
 
+import gc
 import os
 import threading
 import time
@@ -68,6 +69,10 @@ def receive(pipe, queue, done):
 
 
 def command(c, op, arg):
+    if op == "steer":
+        return c.steer(arg)
+    if op == "observe_target":
+        return c.observe_target(arg)
     if op == "submit":
         return c.submit(arg)
     if op == "commit":
@@ -183,6 +188,9 @@ def main():
             threading.Thread(target=receive, args=(conn, queue, done), daemon=True).start()
         out = Output(pipe, done)
         threading.Thread(target=out.send, daemon=True).start()
+        # Exclude initialized static assets/modules from subsequent full GC scans.
+        gc.collect()
+        gc.freeze()
         c = WetCell()
         c.worker = MotionWorker()
         try:

@@ -7,6 +7,7 @@ from g1 import LINKS, ORIGIN, WORLD, joint_angles, ry, rz
 from plant import CLOSED, OPEN
 from sharpa_control import WaveControl
 
+LINK_OFFSETS = np.array(list(LINKS.values())) - LINKS["body_link2"]
 BODY_AXES = ("x", "y", "yaw", "lift", "waist", "head_yaw", "head_pitch")
 
 
@@ -103,23 +104,9 @@ class BodyMotion(WaveControl):
     def body_action(self, step):
         self.releasing = False
         if step["op"] == "body":
-            start = self.body_axes.copy()
-            end = np.array(
-                [start[i] if step.get(k) is None else step[k] for i, k in enumerate(BODY_AXES)]
-            )
-            # GenieSim G1_120s physical prismatic and revolute stops.
-            end[3:] = np.clip(end[3:], [0, 0, -90, -20], [550, 90, 90, 60])
-            self._body_goal = end
-            t = step.get("duration") or max(
-                0.25, max(abs(end - start) / [320, 320, 60, 160, 48, 90, 75])
-            )
-            for u in self._phases(t):
-                self.body_axes = start + (end - start) * _smooth(u)
-                self.mount()
-                self.p = self.tcp
-                self._vertical = False
-                yield
-            yield from self._wait(0.12)
+            from skill_runtime import DriveSkill
+
+            yield from self.skills.segment(DriveSkill(self, step))
             self.p = self.tcp
         else:
             joints = step["op"] == "joints"
@@ -133,16 +120,19 @@ class BodyMotion(WaveControl):
                 end = np.clip(step["gap"] * 0.0005, 0, 0.047)
             else:
                 end = OPEN if step["op"] == "open" else CLOSED
-            for u in self._phases(step.get("duration") or (0.7 if joints else 0.32)):
+            duration = (
+                self.guard.joint_duration(start, end, step.get("duration"), 0.7)
+                if joints
+                else step.get("duration") or 0.32
+            )
+            for u in self._phases(duration):
                 ctrl[:] = start + (end - start) * _smooth(u)
                 yield
             yield from self._wait(0.18)
 
     def robot_poses(self):
-        poses = {
-            key: (self.hip + self.torso @ (p - LINKS["body_link2"]), self.torso)
-            for key, p in LINKS.items()
-        }
+        positions = LINK_OFFSETS @ self.torso.T + self.hip
+        poses = {key: (pos, self.torso) for key, pos in zip(LINKS, positions)}
         poses["base_link"] = (self.offset, self.chassis)
         poses["body_link1"] = (
             self.offset + self.chassis @ (LINKS["body_link1"] + self.rise),

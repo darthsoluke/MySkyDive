@@ -65,7 +65,9 @@ class FreeMotion:
             q[5] = -acos(np.clip(-axis[1], -1, 1))
             twist = (forearm @ ry(-q[4]) @ rz(-q[5])).T @ tool
             q[6] = atan2(twist[2, 0], twist[0, 0])
-            return _nearest(q, self.d.ctrl[:7])
+            q = _nearest(q, self.d.ctrl[:7])
+            self.guard.joints(q)
+            return q
         except ValueError as exc:
             raise ValueError("当前肩部与腕部姿态无法到达该位置") from exc
 
@@ -73,6 +75,13 @@ class FreeMotion:
         op = action["op"]
         self.releasing = False
         duration = action.get("duration")
+        if op in ("reach", "track") or (op == "move" and self._task == "move"):
+            from skill_runtime import MoveSkill, ReachSkill, TrackSkill
+
+            self.active = self.skills.segment(
+                {"move": MoveSkill, "reach": ReachSkill, "track": TrackSkill}[op](self, action)
+            )
+            return
         if op in ("move", "_cast"):
             target = np.array([action[k] for k in "xyz"], dtype=float)
             angles = np.array([action.get(k) or 0.0 for k in ("roll", "pitch", "yaw")])
@@ -102,7 +111,9 @@ class FreeMotion:
             self.active = self._cast(path, duration) if op == "_cast" else path
         elif op == "joints":
             q = np.radians(action["angles"])
-            duration = duration or max(0.25, np.max(abs(q - self.d.ctrl[:7])) / 1.6)
+            duration = self.guard.joint_duration(
+                self.d.ctrl[:7], q, duration, max(0.25, np.max(abs(q - self.d.ctrl[:7])) / 1.6)
+            )
             self._vertical = False
             self.active = self._joints(q, duration, None, False)
         elif op in ("open", "close", "grip"):
@@ -112,6 +123,8 @@ class FreeMotion:
                 gap = float(np.clip(action["gap"] / 2000, low, high))
             else:
                 gap = OPEN if op == "open" else CLOSED
+            if gap > self.jaw:
+                self.guard.release.before_open(self)
             self.releasing = gap > self.jaw
             self.active = self._grip(gap, duration or 0.185)
         elif op == "wait":
@@ -182,6 +195,8 @@ class FreeMotion:
     def _grip(self, gap, duration):
         start = self.jaw
         for u in self._phases(duration):
+            if gap > start and self.held and self.guard.release.required:
+                self.guard.release.before_open(self)
             self.jaw = start + (gap - start) * _smooth(u)
             self.d.ctrl[7:9] = self.jaw
             yield
@@ -199,6 +214,7 @@ class FreeMotion:
         before = self.tcp
         # mj_step integrated the last servo increment after its FK pass.
         # Refresh wrist frames before positioning the two hand roots.
+        self.skills.tick_head()
         mj.mj_kinematics(self.m, self.d)
         for hand in self.hands.values():
             hand.sync()
@@ -218,6 +234,7 @@ class FreeMotion:
                 key = self.held or self.world.carried
                 if key:
                     self._throw_tracking = (key, self.seq + 600)
+                self.guard.release.before_open(self)
                 self.releasing = True
                 self.jaw = OPEN
                 self.d.ctrl[7:9] = OPEN

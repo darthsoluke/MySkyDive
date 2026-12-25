@@ -132,6 +132,8 @@ class LabWorld(SceneLayout):
         }
 
     def actions(self, key):
+        if key == "tracking_tray":
+            return ["navigate", "external_target"]
         o = self.objects[key]
         if o.damage > 0:
             return ["repair", "restore"]

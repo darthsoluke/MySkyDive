@@ -984,4 +984,7 @@ def build(scene):
         tube((x, y, 89.25), 3.6, 1.28, teal if k else yellow)
         tube((x, y, 89.9), 2.2, 0.08, ivory)
 
+    from tracking_tray import build_tray
+
+    build_tray(scene)
     tag()

@@ -23,6 +23,9 @@ from observation import ObservationSnapshot, thaw
 
 
 class RobotBackend(Protocol):
+    def steer(self, action) -> CommitResult: ...
+    def observe_target(self, obs) -> bool: ...
+    def external_target(self, point) -> CommitResult: ...
     def submit(self, cmd: ExecutionCommand) -> CommitResult: ...
     def request_halt(self, request: HaltRequest) -> CommitResult: ...
     def latest(self) -> ObservationSnapshot: ...
@@ -148,7 +151,10 @@ class SimulationBackend:
                 raise RuntimeError("仿真进程已断开")
             self.serial += 1
             i = self.serial
-            (self.urgent if op == "halt" else self.pipe).send((i, op, arg))
+            urgent = op == "halt" or (
+                op == "steer" and arg.action.get("op") in ("stop", "hold", "cancel")
+            )
+            (self.urgent if urgent else self.pipe).send((i, op, arg))
             if not self.cv.wait_for(lambda: i in self.replies or self.closed, 10) or self.closed:
                 raise RuntimeError("控制进程未响应")
             value, error = self.replies.pop(i)
@@ -156,6 +162,39 @@ class SimulationBackend:
         if error:
             raise ValueError(error)
         return value
+
+    def steer(self, action):
+        from intent_arbiter import ActionEnvelope, resources
+
+        if isinstance(action, ActionEnvelope):
+            return self._send("steer", action)
+        if action["op"] == "stop":
+            return self.stop()
+        from skill_runtime import SkillRuntime
+
+        f = self.latest()
+        group = SkillRuntime.group(action)
+        locks = (
+            resources(f.execution.active_action or {"op": "wait"})
+            if action["op"] in ("slow", "amend", "hold", "cancel")
+            else resources(action)
+        )
+        cmd = ActionEnvelope.create(
+            action,
+            f.session_id,
+            f.epoch,
+            f.execution.action_id,
+            f.revisions.get(group, 0),
+            f.seq,
+            locks=locks,
+        )
+        return self._send("steer", cmd)
+
+    def external_target(self, point):
+        return self.steer({"op": "external_target", "object": "tracking_tray", "target_mm": point})
+
+    def observe_target(self, obs):
+        return self._send("observe_target", obs)
 
     def submit(self, cmd):
         return self._send("submit", cmd)

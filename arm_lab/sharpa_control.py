@@ -62,6 +62,7 @@ class WaveHand:
         palm = model.body(f"{side}_hand_C_MC")
         self.slot = palm.mocapid[0]
         self.bodies = range(palm.id, palm.id + 23)
+        self.link_slice = slice(self.bodies.start, self.bodies.stop)
         self.links = [model.body(i).name for i in self.bodies]
         self.geoms = np.flatnonzero(np.isin(model.geom_bodyid, self.bodies))
         self.tips = {model.body(f"{side}_{k}_DP").id: k for k in FINGERS}
@@ -125,10 +126,9 @@ class WaveHand:
         }
 
     def poses(self):
-        return {
-            name: (ORIGIN + WORLD @ self.d.xpos[i], WORLD @ self.d.xmat[i].reshape(3, 3))
-            for name, i in zip(self.links, self.bodies)
-        }
+        pos = self.d.xpos[self.link_slice] @ WORLD.T + ORIGIN
+        rot = WORLD @ self.d.xmat[self.link_slice].reshape(-1, 3, 3)
+        return dict(zip(self.links, zip(pos, rot)))
 
 
 class WaveControl:
@@ -150,7 +150,8 @@ class WaveControl:
         hand.independent(True)
         start = hand.ctrl.copy()
         target = np.clip(np.radians(action["angles"]), hand.low, hand.high)
-        for u in self._phases(action.get("duration") or 0.32):
+        duration = self.guard.joint_duration(start, target, action.get("duration"), 0.32)
+        for u in self._phases(duration):
             hand.ctrl[:] = start + (target - start) * (u**3 * (10 - 15 * u + 6 * u * u))
             yield
         yield from self._wait(0.14)

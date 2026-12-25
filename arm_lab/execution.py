@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 import numpy as np
+from intent_arbiter import CommandSource, resources
 from mobility import BASE
 
 
@@ -46,6 +47,7 @@ class ActionCandidate:
     parent_action_id: int
     scene_revision: int
     prediction: object | None = None
+    revision: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +101,7 @@ class Execution:
         events, self._events = self._events, []
         return events
 
-    def submit(self, cmd):
+    def submit(self, cmd, *, source=None):
         if (
             self.busy
             or cmd.epoch <= self._halt_epoch
@@ -108,12 +110,21 @@ class Execution:
             or self.paused
         ):
             return CommitResult(False, "当前状态不允许执行或计划已过期")
+        try:
+            for step in cmd.plan:
+                self.guard.check(step)
+        except (ValueError, KeyError, TypeError) as exc:
+            return CommitResult(False, str(exc))
         self._last_completed = None
         self.epoch = cmd.epoch
         self.session_id = cmd.session_id
         self.action_id = cmd.action_id
-        self.start(cmd.plan)
-        return CommitResult(True)
+        self.start(
+            cmd.plan,
+            source=source
+            or (CommandSource.HUMAN if cmd.session_id == "local" else CommandSource.PLANNER),
+        )
+        return CommitResult(not self.error, self.error or "")
 
     def discard_candidate(self, reason):
         if self.staged:
@@ -123,6 +134,15 @@ class Execution:
     def commit_candidate(self, candidate):
         from lookahead import Lookahead
 
+        if candidate.revision is not None and candidate.revision != self.skills.arbiter.revision(
+            "motion"
+        ):
+            return CommitResult(False, "动作版本已过期")
+        try:
+            for step in candidate.command.plan:
+                self.guard.check(step)
+        except (ValueError, TypeError, KeyError) as exc:
+            return CommitResult(False, str(exc))
         if not Lookahead.safe(candidate.command.plan, self.grasp().object_id):
             return CommitResult(False, "该动作必须使用实测观测")
         if candidate.prediction is not None:
@@ -192,7 +212,7 @@ class Execution:
             or self.error
         ):
             return CommitResult(False, "候选动作已失效")
-        return self.submit(candidate.command)
+        return self.submit(candidate.command, source=CommandSource.LOOKAHEAD)
 
     def _sequence(self, plan):
         for i, action in enumerate(plan):
@@ -202,12 +222,33 @@ class Execution:
             self.progress = 0.0
             if i:
                 self.action_id += 1
+            self.guard.check(action)
+            if action["op"] in (
+                "slow",
+                "hold",
+                "cancel",
+                "amend",
+                "external_target",
+                "gaze",
+                "maintain_grasp",
+            ):
+                raise ValueError("请使用在线控制接口")
+            if "right_hand" in resources(action):
+                self.skills.arbiter.release("grasp")
+            self.skills.admit(self.skills.envelope(action, self._source or CommandSource.HUMAN))
+            # Once admitted, execution owns these resources until the segment completes.
+            self.skills.admit(self.skills.envelope(action, CommandSource.SKILL))
             self.phase = State.EXECUTING
             self.emit("action_started", action=self.action)
             start = len(self.results)
             yield from self._single([action])
             if self.pending_halt:
                 return
+            self.skills.arbiter.release("motion")
+            if self.held or self.world.carried or self.shirt.attached:
+                self.skills.admit(
+                    self.skills.envelope({"op": "maintain_grasp"}, CommandSource.SKILL)
+                )
             self._last_completed = self.action_id
             self.emit(
                 "action_finished", action=self.action, state=self.state(), start_reading=start
@@ -225,6 +266,10 @@ class Execution:
             if gen is not None:
                 gen.close()
         self.active = self._plan = self.measuring = None
+        self.skills.arbiter.revoke_all()
+        self.skills.head = None
+        self.releasing = False
+        self.tray.stop()
         self.d.qfrc_applied[:] = 0
         self.d.xfrc_applied[:] = 0
         self.world.push_targets = []
@@ -267,7 +312,9 @@ class Execution:
         if moving and not hard:
             self.phase = State.BRAKING
             self.status = "制动中"
-            self.active = self.brake()
+            from skill_runtime import HoldSkill
+
+            self.active = HoldSkill().run(self)
         else:
             self._halted(hard)
         return CommitResult(True)
@@ -406,6 +453,9 @@ class Execution:
         }
 
     def packet(self):
+        from skill_runtime import mounts
+
+        links = self.robot_poses()
         state = self.state()
         state["joint_motion"] = bool(
             max(abs(self.d.qvel[:9])) > 0.1 or max(abs(self.d.qvel[27:])) > 0.1
@@ -448,11 +498,14 @@ class Execution:
             },
             "objects": self.objects(),
             "measurements": state["results"],
-            "poses": self.transforms(),
+            "poses": self.transforms(links),
             "garment": self.shirt.positions.copy() if self.fabric else None,
             "visual": self.world.visual(),
             "obstacles": np.asarray(self.obstacles, float),
             "frame_ref": self.seq,
+            "mounts": mounts(self, links),
+            "revisions": self.skills.arbiter.revisions.copy(),
+            "tray_revision": self.tray.revision,
         }
 
     def snapshot(self):

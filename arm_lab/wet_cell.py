@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import mujoco as mj
 import numpy as np
+from action_constraints import ActionConstraints
 from body_motion import BodyMotion
 from dexterity import Dexterity
 from execution import Execution, HaltReason, HaltRequest, State
@@ -12,6 +13,8 @@ from g1 import G1, ORIGIN, WORLD
 from garment import Garment
 from plant import CLOSED, HOME, OPEN
 from room_tasks import RoomTasks
+from skill_runtime import SkillRuntime
+from tracking_tray import TOP, TRAY, TrackingTray
 
 
 @dataclass(frozen=True)
@@ -86,6 +89,11 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
         self.active = self.error = self.held = self._plan = None
         self.status = "就绪"
         self.reset_execution()
+        self.skills = SkillRuntime(self)
+        self.guard = ActionConstraints(self)
+        self.tray = TrackingTray(self)
+        self.m.geom_contype[self.tray.geom] = 1
+        self.m.geom_conaffinity[self.tray.geom] = 3
         self._catalog_version = None
         self._cube_key = None
 
@@ -94,8 +102,9 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
 
         return forecast(self.dex.cube)
 
-    def transforms(self):
-        poses = self.robot_poses()
+    def transforms(self, poses=None):
+        if poses is None:
+            poses = self.robot_poses()
         for key, b in self.bodies.items():
             poses[key] = (ORIGIN + WORLD @ b.xpos, WORLD @ b.xmat.reshape(3, 3))
         for key, p in STATIONS.items():
@@ -249,15 +258,23 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
             "homes_mm": {key: p.tolist() for key, p in self.homes.items()},
         }
 
-    def start(self, plan):
+    def start(self, plan, *, source=None):
         if self.busy or self.recovery_required:
             raise ValueError("请先停止当前任务或重置魔方")
+        try:
+            for step in plan:
+                self.guard.check(step)
+        except (ValueError, KeyError, TypeError) as exc:
+            self._fail(str(exc))
+            return
         self.route_points = []
         self.route_index = 0
         self.busy = True
         self.error = None
         self.world.pushed.clear()
+        self.skills.redirected = False
         self.trim = False
+        self._source = source
         self.single = len(plan) == 1
         self._plan = self._sequence(plan)
         self._next()
@@ -283,6 +300,13 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
             if action is None:
                 # A measurement yields once per physics tick while the servos hold still.
                 return
+            self.guard.check(action, internal=True)
+            if (
+                action["op"] == "body"
+                and any(k in action for k in ("head_pitch", "head_yaw"))
+                and self.skills.head
+            ):
+                raise ValueError("头部控制通道忙")
             self.forecast_motion(action)
             if action["op"] == "hand":
                 self.active = self.hand_action(action)
@@ -329,6 +353,8 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
         if not (cloth or precision):
             self.d.qpos[9:30] = self.saved_objects
         self.d.qvel[9:27] = 0.0
+        self.m.geom_contype[self.tray.geom] = 0 if cloth or precision else 1
+        self.m.geom_conaffinity[self.tray.geom] = 0 if cloth or precision else 3
         self.fabric = cloth
         self.dex.prepare(precision, seed, pen)
         self.world.precision = precision
@@ -384,6 +410,33 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
             op = self._task = step["op"]
             key = step.get("object")
             self.world.push_targets = []
+            if op in ("reach", "track"):
+                data = step.copy()
+                if op == "track":
+                    point = self.guard.release.target(step.get("target_id"))
+                    if "delta_position_mm" in step:
+                        point += np.array(step["delta_position_mm"])
+                    if step.get("target_id") == TRAY:
+                        self.guard.release.required = True
+                    data.update(zip("xyz", point))
+                self.status = "在线到达"
+                yield data
+                continue
+            if op == "transfer" and step.get("target") in STATIONS:
+                self.guard.release.required = False
+            if op == "request_release":
+                if step.get("target_id") != TRAY:
+                    raise ValueError("未指定跟踪托盘")
+                self.guard.release.required = True
+                yield {"op": "open"}
+                continue
+            if op == "transfer" and step.get("target") == TRAY:
+                if not self.held or key != self.held:
+                    raise ValueError("请先夹持目标")
+                dest = self.guard.release.target(TRAY)
+                self.guard.release.required = True
+                yield from self._place(key, None, np.array([*dest[:2], TOP - 1.25]))
+                continue
             if op == "transfer" and (
                 step.get("target") == "measuring_set"
                 or (
@@ -642,6 +695,12 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
         self._lost = 0
         self.held = held
 
+    def steer(self, command):
+        return self.skills.update(command)
+
+    def observe_target(self, observation):
+        return self.guard.release.observe(observation)
+
     def step_control(self):
         if self.paused:
             return
@@ -651,7 +710,9 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
         old_body = self.body_axes
         old_ctrl = self.d.ctrl.copy()
         try:
+            self.tray.step()
             self.drive()
+            self.tray.update(self)
             self._delta_body = self.body_axes - old_body
             self._delta_ctrl = self.d.ctrl - old_ctrl
             if self.fabric:
@@ -675,6 +736,8 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
                 self.expected = None
                 self.discard_candidate("接触或场景发生变化")
             self._contacts()
+            if not self.held and not self.world.carried:
+                self.guard.release.required = False
             if self._throw_tracking:
                 key, until = self._throw_tracking
                 if self.seq >= until:

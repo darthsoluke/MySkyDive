@@ -77,6 +77,9 @@ class ObservationSnapshot:
     visual: Mapping
     obstacles: np.ndarray
     frame_ref: int | None
+    mounts: Mapping
+    revisions: Mapping
+    tray_revision: int
     source: ObservationSource = ObservationSource.SIM_TRUTH
 
     @classmethod
