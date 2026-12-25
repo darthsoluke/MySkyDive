@@ -59,6 +59,11 @@ jobs:
           python arm_lab/vision_test.py
           python arm_lab/test_plant.py
           python arm_lab/test_dexterity.py
+          python arm_lab/test_planner_client.py
+          python arm_lab/test_robot_runtime.py
+          python arm_lab/test_preemption.py
+          python arm_lab/test_duplex.py
+          python arm_lab/test_lookahead.py
       - name: Exercise native graphics context
         if: runner.os == 'macOS'
         working-directory: arm_lab

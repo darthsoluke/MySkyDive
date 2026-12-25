@@ -32,6 +32,8 @@ def check(window, bin_dir):
     worker = window.cell.process
     assert worker.poll() is None
     window.show()
+    assert window.tracks.motion.text() and window.tracks.planning.text()
+    assert window.look.isCheckable() and not window.prompt.isReadOnly()
     QApplication.processEvents()
     for index in (0, 1, 6, 5):
         if index == 6:

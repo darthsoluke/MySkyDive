@@ -45,3 +45,8 @@ QComboBox#plannerModel {background:#191120; color:#8befef; border:1px solid #493
 QComboBox#plannerModel:hover, QComboBox#plannerModel:focus {border-color:#f65abf}
 QComboBox#plannerModel QLineEdit {background:transparent; color:#8befef; font-size:14px; padding:0}
 QComboBox#plannerModel QAbstractItemView::item {padding:6px 9px}
+
+QLabel#executionTrack {color:#83f5ef; font:13px "Cascadia Mono","Consolas"}
+QLabel#planningTrack {color:#fc75c4; font:13px "Cascadia Mono","Consolas"}
+QPushButton#lookahead {border:1px solid #493354; color:#bbaacb; padding:5px 8px}
+QPushButton#lookahead:checked {background:#102e32; border-color:#58cfcc; color:#83f5ef}

@@ -18,15 +18,19 @@ if __name__ == "__main__":
         main()
         sys.exit(0)
 
+from dataclasses import asdict
 from functools import wraps
 from pathlib import Path
 
 from agent_session import Session
 from astro import Signal, SpeedScope
+from coordinator import Coordinator, HumanIntent
 from dex_ui import ContactDisplay, task_menu
+from execution import ExecutionCommand
 from flow import Flow, Mark
 from lab_world import VERBS
 from planner_client import PlannerClient
+from planning_track import PlanningTrack
 from PyQt6.QtCore import QSettings, QSignalBlocker, QStandardPaths, Qt, QTimer
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
@@ -125,7 +129,7 @@ class Lab(QMainWindow):
         self.planner = PlannerClient(
             BIN / ("myskydive.exe" if sys.platform == "win32" else "myskydive"), parent=self
         )
-        self.planner.finished.connect(self.receive)
+        self.planner.finished.connect(self.dispatch_result)
         self.metadata_pending = False
         self.interrupted = None
         self.paused = False
@@ -137,6 +141,11 @@ class Lab(QMainWindow):
         self.history = []
         self.results_seen = 0
         self.build_ui()
+        self.coordinator = Coordinator(
+            self.cell, self.planner, self.trace.add, self.tracks.set_plan
+        )
+        self.coordinator.enabled = self.look.isChecked()
+        self.planner.progress.connect(self.coordinator.on_plan_progress)
         self.tick_timer = QTimer(self)
         self.tick_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.tick_timer.timeout.connect(self.tick)
@@ -232,7 +241,9 @@ class Lab(QMainWindow):
         self.signal = Signal(self.cell)
         state.addWidget(self.signal, 3)
         self.flow = Flow()
-        state.addWidget(self.flow, 4)
+        state.addWidget(self.flow, 3)
+        self.tracks = PlanningTrack()
+        state.addWidget(self.tracks)
         self.message = label(state, "方向键移动 G1  ·  右键操作物体", "status", 2)
         self.message.setWordWrap(True)
         self.message.setFixedHeight(40)
@@ -264,6 +275,10 @@ class Lab(QMainWindow):
         for vendor, name in VENDORS.items():
             self.provider.addItem(name, vendor)
         self.preferences = QSettings()
+        self.look = button(line, "预取", self.toggle_lookahead, "lookahead")
+        self.look.setCheckable(True)
+        self.look.setChecked(self.preferences.value("lookahead", False, type=bool))
+        self.look.setToolTip("Lookahead · 提前请求下一步，可能增加模型用量")
         self.provider.setCurrentIndex(
             self.provider.findData(self.preferences.value("planner", "deepseek"))
         )
@@ -284,8 +299,14 @@ class Lab(QMainWindow):
         self.reload_models.setAccessibleName("刷新模型列表")
         self.reload_models.setToolTip("读取本机 ChatGPT 目录或请求当前 API 的模型列表")
         self.go = button(line, "↑", self.submit, "go")
-        self.go.setToolTip("执行  ·  Enter")
+        self.go.setToolTip("Enter 改道  ·  Shift+Enter 追加  ·  Esc 停止")
         layout.addWidget(composer)
+
+    def toggle_lookahead(self, on):
+        self.preferences.setValue("lookahead", on)
+        self.coordinator.enabled = on
+        if not on:
+            self.coordinator.invalidate("关闭预取", True)
 
     def status(self, text, error=False):
         if self.message.text() == text:
@@ -340,6 +361,14 @@ class Lab(QMainWindow):
             self.history.clear()
             self.preferences.setValue(key, model)
         self.model.setToolTip(model)
+        task = self.session
+        if task and (task.model, task.provider) != (model, vendor):
+            self.epoch = self.coordinator.switch_model()
+            task.model, task.provider, task.epoch = model, vendor, self.epoch
+            self.trace.add("模型切换", model)
+            if self.pending:
+                self.decide()
+                return
         p = self.profiles[vendor]
         self.status(f"{VENDORS[vendor]}  ·  {model}" if p["ready"] else p["hint"], not p["ready"])
 
@@ -463,10 +492,11 @@ class Lab(QMainWindow):
             and not self.metadata_pending
             and (not self.profiles or self.profiles[self.provider.currentData()]["ready"])
         )
-        self.model.setEnabled(idle and bool(self.profiles))
+        self.model.setEnabled(bool(self.profiles))
         self.demo_btn.setEnabled(idle)
-        self.go.setEnabled(idle and bool(self.profiles))
-        self.provider.setEnabled(idle and bool(self.profiles))
+        self.go.setEnabled(bool(self.profiles))
+        self.tracks.update_motion(self.cell.frame)
+        self.provider.setEnabled(bool(self.profiles))
         s = self.cell.state()
         self.scope.setVisible(self.width() >= 1190 and not self.cell.mode)
         self.hand_display.setVisible(self.width() >= 1190 and bool(self.cell.mode))
@@ -523,6 +553,10 @@ class Lab(QMainWindow):
     def cancel_request(self):
         old = self.epoch
         self.epoch += 1
+        self.coordinator.epoch = self.epoch
+        self.coordinator.invalidate("取消", not self.cell.closed)
+        self.coordinator.requests.clear()
+        self.coordinator.deferred = None
         self.pending = False
         self.planner.cancel_epoch(old)
 
@@ -541,7 +575,8 @@ class Lab(QMainWindow):
             self.status("请选择模型再继续。", True)
             return
         self.session, self.interrupted = self.interrupted, None
-        self.epoch += 1
+        self.epoch = max(self.epoch, self.cell.epoch) + 1
+        self.coordinator.epoch = self.epoch
         self.session.epoch = self.epoch
         self.session.provider = self.provider.currentData()
         self.session.model = self.model.currentText().strip()
@@ -585,12 +620,11 @@ class Lab(QMainWindow):
     @guarded
     def submit(self, checked=False):
         text = self.prompt.text().strip()
-        if self.pending or self.cell.busy or not text:
+        if not text:
             return
         if not self.profiles:
             self.status("正在读取模型配置，请稍候。")
             return
-        provider = self.provider.currentData()
         model = self.model.currentText().strip()
         if not model:
             self.status("请选择或输入模型 ID。", True)
@@ -602,15 +636,83 @@ class Lab(QMainWindow):
             self.status("选中的物体已不在场景中，请重新选择。", True)
             return
         self.prompt.clear()
-        self.epoch += 1
+        append = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
+        self.submit_intent(
+            HumanIntent(text, "append" if append else "replace", selected=self.view.selected)
+        )
+
+    def submit_intent(self, intent):
+        if intent.mode == "stop":
+            self.stop()
+            return
+        if self.paused and intent.mode == "append":
+            self.pause()
+        old = self.session
+        active = bool(old or self.cell.busy or self.pending)
+        before = dict(self.cell.frame.execution.active_action or {})
+        self.epoch = self.coordinator.submit_intent(intent)
+        if self.paused:
+            self.pause()
+        if intent.mode == "append" and old:
+            old.prompt += "\n随后：" + intent.text
+            old.selected = intent.selected or old.selected
+            old.interjection = asdict(intent)
+            old.closed = True
+            old.epoch = self.epoch
+            if self.cell.busy:
+                return
+            self.decide()
+            return
+        if self.run is not None and intent.mode == "replace":
+            self.collect_events()
+            self.run = None
+            self.flow.clear()
+        self.end_session()
         self.interrupted = None
         self.scope.reset()
-        self.signal.push(text)
-        self.trace.add("指令", text)
+        self.signal.push(intent.text)
+        self.trace.add("指令", intent.text)
+        self.view.render_frame()
         self.session = Session(
-            text, provider, self.view, self.loop.isChecked(), model, epoch=self.epoch
+            intent.text,
+            self.provider.currentData(),
+            self.view,
+            self.loop.isChecked(),
+            self.model.currentText().strip(),
+            epoch=self.epoch,
         )
+        self.session.selected = intent.selected
+        if intent.mode == "append":
+            self.session.closed = True
+        if active:
+            self.session.interjection = {**asdict(intent), "previous_action": before}
+        if intent.mode == "append" and self.cell.busy:
+            return
         self.decide()
+
+    def collect_events(self):
+        for event in self.cell.poll_events():
+            self.coordinator.on_execution_event(event)
+            if self.run is not None:
+                row = asdict(event)
+                self.run["events"].append(row)
+                if (
+                    self.session
+                    and event.session_id == self.session.session_id
+                    and event.kind == "action_finished"
+                ):
+                    self.session.record(self.cell, {"state": self.cell.state(), "events": [row]})
+                if event.kind == "prefetch_hit":
+                    self.run["plan"].append(dict(self.cell.frame.execution.active_action or {}))
+                    if self.cell.frame.execution.active_action:
+                        self.run["plan"][-1] = dict(self.cell.frame.execution.active_action)
+                        self.flow.begin([self.run["plan"][-1]], self.cell.held)
+            if event.kind == "fault" and self.run is None:
+                self.cancel_request()
+                self.signal.busy = False
+                self.flow.clear()
+                self.report_error(event.detail["reason"])
+                self.refresh()
 
     def end_session(self):
         if self.session and self.session.steps:
@@ -629,7 +731,16 @@ class Lab(QMainWindow):
         seq = len(task.steps) + 1
         self.trace.add("观察", f"第 {seq} 次观察  ·  {self.cell.status}")
         self.status(f"{task.model}  /  第 {seq} 次决策…")
-        self.request(task.request(self.view, self.history))
+        self.view.render_frame()
+        self.coordinator.request(task.request(self.view, self.history))
+
+    @guarded
+    def dispatch_result(self, ctx, result):
+        if ctx.get("op") in ("models", "providers"):
+            self.receive(ctx, result)
+            return
+        if self.coordinator.on_plan_result(ctx, result):
+            self.receive(ctx, result)
 
     @guarded
     def receive(self, ctx, result):
@@ -656,6 +767,7 @@ class Lab(QMainWindow):
                 or ctx.get("epoch") != self.epoch
                 or ctx.get("observation_seq") != task.observation_seq
                 or vendor != task.provider
+                or (ctx.get("model") and ctx["model"] != task.model)
             ):
                 return
             self.pending = False
@@ -709,6 +821,17 @@ class Lab(QMainWindow):
             "模型",
             VENDORS[vendor] + f" · {result['model']} · {result['ms']} ms\n" + result["message"],
         )
+        if (
+            ctx.get("selected") == "measuring_set"
+            and self.cell.held
+            and "托盘" in self.session.prompt
+            and plan
+        ):
+            self.end_session()
+            self.status("量器托盘已满，继续保持夹持。", True)
+            self.trace.add("保护", "托盘不可承托，禁止替代放置")
+            return
+        self.trace.add("规划", "新计划已就绪")
         tasks = []
         for action in plan:
             if action["op"] == "inspect":
@@ -939,10 +1062,21 @@ class Lab(QMainWindow):
         self.flow.begin(tasks, self.cell.state()["held"])
         self.trace.add("计划", " → ".join(self.flow.steps))
         self.last_action = None
-        self.view.setFocus()
-        self.cell.start(
-            tasks, self.session.session_id if self.session else "local", self.run["decision"]
-        )
+        if not self.prompt.hasFocus():
+            self.view.setFocus()
+        if self.session:
+            result = self.cell.submit(
+                ExecutionCommand(
+                    tuple(tasks), self.session.epoch, self.session.session_id, self.run["decision"]
+                )
+            )
+            if not result.accepted:
+                self.run = None
+                self.suspend_plan(result.reason)
+                return
+        else:
+            self.cell.start(tasks)
+
         self.run["events"] = []
         self.flow.track(self.cell, False)
         self.last = self.window_start = time.perf_counter()
@@ -960,16 +1094,14 @@ class Lab(QMainWindow):
         self.last = now
         if not self.cell.sync():
             return
+        self.collect_events()
         if self.run is None:
             self.view.render_frame(dt)
             self.refresh()
-            for event in self.cell.poll_events():
-                if event.kind == "fault":
-                    self.cancel_request()
-                    self.signal.busy = False
-                    self.flow.clear()
-                    self.report_error(event.detail["reason"])
-                    self.refresh()
+            if not self.cell.busy and self.coordinator.deferred:
+                ctx, result = self.coordinator.deferred
+                self.coordinator.deferred = None
+                self.receive(ctx, result)
             return
         if self.cell.route_points and self.run.get("route_mm") != self.cell.route_points:
             route = self.run["route_mm"] = self.cell.route_points
@@ -1002,6 +1134,10 @@ class Lab(QMainWindow):
             )
             self.show_results(self.view.selected)
         self.view.render_frame(dt)
+        if self.cell.busy:
+            self.coordinator.on_observation(
+                self.cell.frame, self.session, lambda: self.session.request(self.view, self.history)
+            )
         self.refresh()
         self.frames += 1
         if now - self.window_start >= 1:
@@ -1023,9 +1159,9 @@ class Lab(QMainWindow):
         return VENDORS[self.run["provider"]] + f"   {self.run['model_ms']} ms"
 
     def finish(self):
-        from dataclasses import asdict
 
-        self.run["events"] = [asdict(e) for e in self.cell.poll_events()]
+        self.collect_events()
+        self.coordinator.invalidate("动作已结束")
         self.signal.busy = False
         self.signal.elapsed = time.monotonic() - self.signal.started
         self.scope.finished = True
@@ -1077,23 +1213,20 @@ class Lab(QMainWindow):
             json.dumps(self.run, ensure_ascii=False, indent=2), encoding="utf8"
         )
         self.refresh()
-        if self.session and self.run["provider"] != "local":
-            task = self.session
-            outcome = task.record(self.cell, self.run)
+        task = self.session
+        self.run = None
+        self.coordinator.appended = False
+        if task:
             if self.cell.error:
                 self.suspend_plan(self.cell.error)
             elif task.closed and self.cell.status != "已停止" and len(task.steps) < 16:
-                if len(task.steps) >= 2 and not outcome["ok"] and task.steps[-1] == task.steps[-2]:
-                    self.report_error("同一动作连续失败，已停止。请查看执行记录。")
-                else:
-                    self.trace.add("反馈", str(outcome["status"]))
-                    self.decide()
+                self.trace.add("反馈", self.cell.status)
+                self.decide()
             else:
                 self.end_session()
 
-        self.run = None
-
     def pause(self):
+        self.coordinator.invalidate("暂停", True)
         self.paused = not self.paused
         self.cell.pause(self.paused)
         self.view.paused = self.paused
@@ -1114,10 +1247,9 @@ class Lab(QMainWindow):
         self.interrupted = None
         if self.pending:
             self.flow.clear()
-        self.cancel_request()
+        self.epoch = self.coordinator.stop()
         self.signal.busy = False
         self.pending = self.paused = self.view.paused = False
-        self.cell.stop()
         if self.run is not None:
             self.finish()
         self.end_session()

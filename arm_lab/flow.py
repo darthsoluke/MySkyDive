@@ -120,7 +120,7 @@ class Flow(QWidget):
         self.show()
 
     def track(self, cell, paused):
-        if not self.ranges:
+        if cell.step_index >= len(self.ranges):
             return
         start, n = self.ranges[cell.step_index]
         phase = 0

@@ -92,9 +92,7 @@ class Signal(QWidget):
             else "[:: MSD ]   G1  /  READY",
         )
         content = (
-            self.command
-            if live or self.elapsed is not None
-            else "左键 + WASD 飞行    ·    滚轮调速"
+            self.command if live or self.elapsed is not None else "Enter 改道  ·  Shift+Enter 追加"
         )
         limit = int(elapsed * 23) + 1 if live else len(content)
         p.setFont(QFont("Microsoft YaHei UI", 11))

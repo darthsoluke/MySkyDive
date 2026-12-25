@@ -55,6 +55,8 @@ class ExecutionState:
     recovery_required: bool
     paused: bool
     error: str | None
+    remaining_s: float = 0.0
+    expected: Mapping | None = None
 
 
 @dataclass(frozen=True, slots=True)

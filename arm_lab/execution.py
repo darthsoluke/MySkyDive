@@ -22,6 +22,8 @@ class State(StrEnum):
 class HaltReason(StrEnum):
     PREEMPT = "preempt"
     STOP = "stop"
+    INVALIDATE = "invalidate"
+    APPEND = "append"
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +45,7 @@ class ActionCandidate:
     command: ExecutionCommand
     parent_action_id: int
     scene_revision: int
+    prediction: object | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +68,10 @@ class Execution:
     """All transitions run on the sole physics owner, between integration ticks."""
 
     def reset_execution(self):
+        self.staged = None
+        self.expected = None
+        self.deadline_seq = 0
+        self.trim = False
         self.seq = getattr(self, "seq", 0)
         self.epoch = getattr(self, "epoch", -1) + 1
         self.scene_revision = getattr(self, "scene_revision", 0) + 1
@@ -108,7 +115,72 @@ class Execution:
         self.start(cmd.plan)
         return CommitResult(True)
 
+    def discard_candidate(self, reason):
+        if self.staged:
+            self.staged = None
+            self.emit("prefetch_discarded", reason=reason)
+
     def commit_candidate(self, candidate):
+        from lookahead import Lookahead
+
+        if not Lookahead.safe(candidate.command.plan, self.grasp().object_id):
+            return CommitResult(False, "该动作必须使用实测观测")
+        if candidate.prediction is not None:
+            if (
+                not self.busy
+                or self.trim
+                or self.paused
+                or self.staged
+                or self.phase != State.EXECUTING
+                or not self.expected
+                or self.action_id != candidate.parent_action_id
+                or self.session_id != candidate.command.session_id
+                or self.epoch != candidate.command.epoch
+                or candidate.command.action_id != self.action_id + 1
+                or self.scene_revision != candidate.scene_revision
+                or not Lookahead.safe(candidate.command.plan, self.grasp().object_id)
+            ):
+                return CommitResult(False, "候选过期或需实测确认")
+            self.staged = candidate
+            return CommitResult(True)
+        return self._commit(candidate)
+
+    def apply_staged(self):
+        if self.staged is None:
+            return
+        from types import SimpleNamespace
+
+        from lookahead import Lookahead
+
+        candidate = self.staged
+        self.staged = None
+        actual = SimpleNamespace(
+            session_id=self.session_id,
+            epoch=self.epoch,
+            scene_revision=self.scene_revision,
+            execution=SimpleNamespace(
+                state=self.phase,
+                action_id=self.action_id,
+                error=self.error,
+                paused=self.paused,
+                recovery_required=self.recovery_required,
+            ),
+            robot=self.state(),
+            measurements=self.results,
+            grasp=self.grasp(),
+        )
+        guard = Lookahead.validate(candidate, actual)
+        if guard.accepted:
+            result = self._commit(candidate)
+            if result.accepted:
+                self.emit("prefetch_hit", parent_action_id=candidate.parent_action_id)
+                return
+            reason = result.reason
+        else:
+            reason = guard.reason
+        self.emit("prefetch_discarded", reason=reason)
+
+    def _commit(self, candidate):
         if (
             self._last_completed != candidate.parent_action_id
             or candidate.scene_revision != self.scene_revision
@@ -125,6 +197,7 @@ class Execution:
     def _sequence(self, plan):
         for i, action in enumerate(plan):
             self.step_index = i
+            self.expected = None
             self.action = action.copy()
             self.progress = 0.0
             if i:
@@ -141,8 +214,13 @@ class Execution:
             )
             self.action = None
             self.progress = 1.0
+            self.expected = None
+            if self.trim:
+                return
 
     def _clear_motion(self):
+        self.discard_candidate("动作失效")
+        self.expected = None
         for gen in (self.active, self._plan):
             if gen is not None:
                 gen.close()
@@ -166,6 +244,11 @@ class Execution:
         if request.epoch < self.epoch:
             return CommitResult(False, "过期停止请求")
         self._last_completed = None
+        self.discard_candidate("人工撤销")
+        if request.reason in (HaltReason.INVALIDATE, HaltReason.APPEND):
+            if request.reason == HaltReason.APPEND:
+                self.trim = True
+            return CommitResult(True)
         self._halt_at = self.status
         self.epoch = request.epoch
         self._halt_epoch = request.epoch
@@ -237,6 +320,91 @@ class Execution:
             bool(self.held and not self._lost and not self.releasing),
         )
 
+    def forecast_motion(self, step):
+        """Only the last deterministic segment of a single action can issue a forecast."""
+        self.expected = None
+        if not self.single or self.fabric or self.dex.mode or self.world.moving or self.measuring:
+            return
+        from lookahead import PREDICTABLE
+
+        if self._task not in PREDICTABLE:
+            return
+        op = step["op"]
+        base = BASE + self.body_axes[:2]
+        yaw = self.body_axes[2]
+        tcp = self.tcp.copy()
+        angles = self.motion_state()["orientation_deg"]
+        duration = step.get("duration")
+        if op == "wait":
+            duration = step["seconds"]
+        elif op == "body":
+            if self._task in ("navigate", "drive"):
+                if not self.route_points or self.route_index != len(self.route_points) - 1:
+                    return
+                if step.get("yaw") is None and (
+                    self._task == "navigate"
+                    or self.action.get("turn")
+                    or self.action.get("yaw", yaw) != yaw
+                ):
+                    return
+            if step.get("waist", self.body_axes[4]) != self.body_axes[4]:
+                return
+            goal = BASE + np.array(
+                [step.get("x", self.body_axes[0]), step.get("y", self.body_axes[1])]
+            )
+            heading = step.get("yaw", yaw)
+            lift = step.get("lift", self.body_axes[3]) - self.body_axes[3]
+            from g1 import rz
+
+            tcp = rz(np.radians(heading - yaw)) @ (tcp - np.r_[base, 0]) + np.r_[goal, lift]
+            angles[2] += heading - yaw
+            duration = (
+                duration
+                or max(0.25, *abs(goal - base) / 320, abs(heading - yaw) / 60, abs(lift) / 160)
+            ) + 0.12
+            base, yaw = goal, heading
+        elif op == "move":
+            tcp = np.array([step[k] for k in "xyz"])
+            angles = [step.get(k) or 0 for k in ("roll", "pitch", "yaw")]
+            if max(map(abs, angles)) > 180:
+                return
+            duration = (duration or max(0.17, 1.875 * np.linalg.norm(tcp - self.tcp) / 940)) + 0.095
+        elif op == "joints":
+            if step.get("arm") == "left":
+                return
+            from copy import copy
+
+            import mujoco as mj
+            from free_motion import NEUTRAL
+
+            target = np.radians(step["angles"])
+            trial = copy(self.d)
+            trial.qpos[:7] = target
+            mj.mj_forward(self.m, trial)
+            site = trial.site("tcp")
+            tcp = site.xpos.copy() * 1000
+            r = site.xmat.reshape(3, 3) @ NEUTRAL.T
+            angles = np.degrees(
+                [
+                    np.arctan2(r[2, 1], r[2, 2]),
+                    np.arctan2(-r[2, 0], np.hypot(*r[2, :2])),
+                    np.arctan2(r[1, 0], r[0, 0]),
+                ]
+            ).tolist()
+            duration = (duration or max(0.25, np.max(abs(target - self.d.ctrl[:7])) / 1.6)) + 0.095
+        else:
+            return
+        if duration < 0.4:
+            return
+        self.forecast_start = self.seq
+        self.deadline_seq = self.seq + round(duration / self.m.opt.timestep)
+        self.expected = {
+            "base": base.tolist(),
+            "yaw": float(yaw),
+            "tcp": tcp.tolist(),
+            "orientation": angles,
+        }
+
     def packet(self):
         state = self.state()
         state["joint_motion"] = bool(
@@ -260,8 +428,18 @@ class Execution:
             "execution": {
                 "state": self.phase,
                 "action_id": self.action_id,
+                "remaining_s": max(0, self.deadline_seq - self.seq) * self.m.opt.timestep
+                if self.expected
+                else 0.0,
+                "expected": self.expected,
                 "active_action": self.action,
-                "progress": self.progress,
+                "progress": min(
+                    1.0,
+                    (self.seq - self.forecast_start)
+                    / max(1, self.deadline_seq - self.forecast_start),
+                )
+                if self.expected
+                else self.progress,
                 "route_mm": self.route_points,
                 "route_index": self.route_index,
                 "recovery_required": self.recovery_required,

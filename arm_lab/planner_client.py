@@ -45,6 +45,8 @@ class PlannerClient(QObject):
             for key in (
                 "op",
                 "provider",
+                "selected",
+                "model",
                 "kind",
                 "session_id",
                 "epoch",

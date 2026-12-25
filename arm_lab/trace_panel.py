@@ -12,6 +12,12 @@ from PyQt6.QtWidgets import (
 )
 
 COLORS = {
+    "预取命中": "#83f5ef",
+    "预取开始": "#c6a2ff",
+    "预取废弃": "#ffb874",
+    "插话": "#fc5fbe",
+    "制动": "#ffb874",
+    "持物稳定": "#83f5ef",
     "指令": "#fc5fbe",
     "计划": "#fc5fbe",
     "执行": "#c6a2ff",

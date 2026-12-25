@@ -17,6 +17,7 @@ class Session:
         self.provider = provider
         self.model = model
         self.selected = view.selected
+        self.interjection = None
         self.closed = closed
         self.steps = []
         self.start_dex = self.observation(view.cell)["dex"]
@@ -76,6 +77,19 @@ class Session:
         self.observation_seq += 1
         payload = {
             "op": "plan",
+            "events": True,
+            "interjection": self.interjection,
+            "observed": {
+                "seq": view.cell.frame.seq,
+                "active_action": dict(view.cell.frame.execution.active_action or {}),
+                "phase": view.cell.frame.execution.state,
+                "held": state["held"],
+                "contacts": view.cell.frame.grasp.contacts,
+                "stable": view.cell.frame.grasp.stable,
+                "route_index": view.cell.frame.execution.route_index,
+                "progress": view.cell.frame.execution.progress,
+                "measurement_version": len(state["results"]),
+            },
             "kind": "foreground",
             "session_id": self.session_id,
             "epoch": self.epoch,

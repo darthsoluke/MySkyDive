@@ -33,11 +33,18 @@ class Output:
             self.replies.extend(replies)
             self.cv.notify()
 
+    def stop(self):
+        with self.cv:
+            self.done.set()
+            self.cv.notify_all()
+
     def send(self):
         try:
             while not self.done.is_set():
                 with self.cv:
-                    self.cv.wait_for(lambda: self.packet is not None)
+                    self.cv.wait_for(lambda: self.packet is not None or self.done.is_set())
+                    if self.done.is_set():
+                        return
                     msg = self.packet, self.events, self.replies
                     self.packet = None
                     self.events = []
@@ -103,7 +110,7 @@ def run(c, normal, urgent, out, done):
     samples = deque(maxlen=60000)
     deadline = time.monotonic_ns()
     pen_job = None
-    publish = True
+    next_frame = 0
     while not done.is_set():
         now = time.monotonic_ns()
         if now < deadline:
@@ -143,9 +150,16 @@ def run(c, normal, urgent, out, done):
             c.step_control()
             end = time.monotonic_ns()
         events = c.drain_events()
-        if publish or replies or events or (not c.paused and c.seq % 20 == 0):
+        # Defer a periodic frame by up to two ticks on expensive physics steps.
+        # Event / command acknowledgements are published on the same tick.
+        due = (
+            not c.paused
+            and c.seq >= next_frame
+            and (end - now < 700_000 or c.seq >= next_frame + 2)
+        )
+        if replies or events or due:
             out.publish(c.packet(), events, replies)
-            publish = False
+            next_frame = c.seq + 8
         if not c.paused:
             samples.append((end - start, now - deadline, time.monotonic_ns() - now))
         deadline += PERIOD
@@ -174,6 +188,7 @@ def main():
         try:
             run(c, normal, urgent, out, done)
         finally:
+            out.stop()
             c.stop()
             c.worker.close()
 

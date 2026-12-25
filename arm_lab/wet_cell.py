@@ -86,6 +86,8 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
         self.active = self.error = self.held = self._plan = None
         self.status = "就绪"
         self.reset_execution()
+        self._catalog_version = None
+        self._cube_key = None
 
     def cube_forecast(self):
         from cube_observer import forecast
@@ -165,7 +167,21 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
                     "occupied_by": self.occupant(key),
                 }
             )
-        catalog = {row["id"]: row for row in self.world.catalog(only)}
+        # Static objects are shared until layout changes. Live rows are copied
+        # before merging per-frame positions, occupancy and instrument state.
+        if only:
+            catalog = {row["id"]: row for row in self.world.catalog(only)}
+        else:
+            if self._catalog_version != self.scene_revision:
+                self._catalog = {row["id"]: row for row in self.world.catalog()}
+                self._catalog_version = self.scene_revision
+            catalog = self._catalog.copy()
+            for key in ("pen", "puzzle", "shirt", *ITEMS, *STATIONS):
+                catalog[key] = catalog[key].copy()
+            for key in self.world.changed | {
+                k for k in self.world.attached if self.world.objects[k].parent in self.world.changed
+            }:
+                catalog[key] = self.world.catalog(key)[0]
         for key, ops in (("pen", ["spin"]), ("puzzle", ["twist", "scramble"])):
             if key in catalog:
                 catalog[key].update(
@@ -182,6 +198,34 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
         x, y, z = self.position(key)
         return bool(abs(x) < 210 and -765 < y < -455 and -750 < z < -275)
 
+    def telemetry(self):
+        cube = self.dex.cube
+        if not cube.active:
+            return self.dex.telemetry(self)
+        # Stickers only change on a discrete layer commit. Contact and angle
+        # telemetry still come from the current tick.
+        key = (cube.coords.tobytes(), cube.rot.tobytes())
+        if key != self._cube_key:
+            self._cube_faces = cube.state()["facelets"]
+            self._cube_key = key
+        hands = self.hand_state()["hands"]
+        hands["right"]["force_n"] = cube.force_n.copy()
+        return {
+            "hands": hands,
+            "dex": {
+                "mode": "puzzle",
+                "facelets": self._cube_faces,
+                "is_solved": not cube.angle
+                and all(s == f * 9 for f, s in self._cube_faces.items()),
+                "history": cube.history.copy(),
+                "events": cube.events.copy(),
+                "contacts": cube.contacts,
+                "fingertip_force_n": cube.force_n.copy(),
+                "torque_nm": round(float(cube.torque), 5),
+                "layer_angle_deg": round(float(np.degrees(cube.angle)), 2),
+            },
+        }
+
     def state(self):
         return {
             "tcp_mm": self.tcp.round(1).tolist(),
@@ -189,7 +233,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
             "held": "shirt" if self.shirt.attached else self.held or self.world.carried,
             **self.mobility_state(),
             **self.motion_state(),
-            **self.dex.telemetry(self),
+            **self.telemetry(),
             **self.body_state(),
             "workspace": self.dex.mode or ("cloth" if self.fabric else "wet"),
             "last_throw": self.last_throw,
@@ -213,6 +257,8 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
         self.busy = True
         self.error = None
         self.world.pushed.clear()
+        self.trim = False
+        self.single = len(plan) == 1
         self._plan = self._sequence(plan)
         self._next()
 
@@ -237,6 +283,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
             if action is None:
                 # A measurement yields once per physics tick while the servos hold still.
                 return
+            self.forecast_motion(action)
             if action["op"] == "hand":
                 self.active = self.hand_action(action)
             elif action["op"] == "body" or action.get("arm") == "left":
@@ -260,6 +307,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
                 if self.held
                 else "已完成"
             )
+            self.apply_staged()
         except ValueError as e:
             self._fail(str(e))
 
@@ -336,6 +384,14 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
             op = self._task = step["op"]
             key = step.get("object")
             self.world.push_targets = []
+            if op == "transfer" and (
+                step.get("target") == "measuring_set"
+                or (
+                    step.get("target") in STATIONS
+                    and self.occupant(step["target"]) not in (None, key)
+                )
+            ):
+                raise ValueError("目标无法承托或已被占用，保持夹持")
             if op in ("move", "hand", "joints"):
                 self.world.begin_sweep(self, step.get("arm") or "right")
             if op in ("spin", "twist", "scramble"):
@@ -609,6 +665,15 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
                 if pen.lost:
                     self._fail("笔已脱手")
             self.world.advance(self)
+            if self.expected and (
+                self.world.pushed
+                or self.world.moving
+                or self._lost
+                or self.contact_count
+                and not self.held
+            ):
+                self.expected = None
+                self.discard_candidate("接触或场景发生变化")
             self._contacts()
             if self._throw_tracking:
                 key, until = self._throw_tracking
@@ -618,7 +683,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
                         "object": key,
                         "position_mm": pos.tolist(),
                         "in_bin": bool(
-                            abs(pos[0]) < 210 and -765 < pos[1] < -455 and pos[2] < -275
+                            abs(pos[0]) < 210 and -765 < pos[1] < -455 and -750 < pos[2] < -275
                         ),
                     }
                     self._throw_tracking = None
