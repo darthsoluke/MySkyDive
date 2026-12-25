@@ -298,3 +298,5 @@ class Cube:
             self.contacts = 0
             yield {"op": "move", "x": cell.p[0], "y": cell.p[1], "z": 165, "yaw": degrees(target)}
             yield {"op": "move", "x": 0, "y": -54, "z": 170, "yaw": 0}
+            if cell.pending_halt:
+                return

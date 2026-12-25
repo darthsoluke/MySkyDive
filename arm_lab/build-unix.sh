@@ -20,7 +20,7 @@ case "$(uname -s)" in
 esac
 python -m PyInstaller --noconfirm --onedir --name MSD-WetLab --specpath "$root/target" \
   --distpath "$out" --workpath "$root/target/py-unix" \
-  --collect-all moderngl --collect-all glcontext --hidden-import _moderngl \
+  --hidden-import robot_runtime --collect-all moderngl --collect-all glcontext --hidden-import _moderngl \
   --collect-binaries mujoco --collect-binaries glfw --collect-all cv2 \
   --exclude-module matplotlib --exclude-module PySide6 --exclude-module tkinter \
   "${platform[@]}" "${data[@]}" arm_lab/g1_app.py

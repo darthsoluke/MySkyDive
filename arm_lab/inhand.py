@@ -227,7 +227,7 @@ class Pen:
             self.corrections += 1
             self.gait = chosen
 
-    def roll(self, degrees):
+    def roll(self, degrees, worker=None):
         if self.lost:
             raise ValueError("笔已脱手，重新准备转笔任务")
         self.target = self.angle + np.radians(degrees)
@@ -235,7 +235,10 @@ class Pen:
         self.stable = 0
         for tick in range(round((2.8 + abs(degrees) / 46.0) / self.m.opt.timestep)):
             slip = np.linalg.norm(self.d.qpos[22:25] * 1000 - self.center)
-            if (degrees >= 0 and tick % 210 == 0) or (tick % 90 == 0 and slip > 7):
+            search = (degrees >= 0 and tick % 210 == 0) or (tick % 90 == 0 and slip > 7)
+            if worker:
+                worker.pen(self, search)
+            elif search:
                 self.adapt()
             self.step()
             if self.lost:

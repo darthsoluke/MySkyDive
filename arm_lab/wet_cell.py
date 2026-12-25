@@ -6,6 +6,7 @@ import mujoco as mj
 import numpy as np
 from body_motion import BodyMotion
 from dexterity import Dexterity
+from execution import Execution, HaltReason, HaltRequest, State
 from free_motion import FreeMotion
 from g1 import G1, ORIGIN, WORLD
 from garment import Garment
@@ -39,10 +40,13 @@ def move(x, y, z):
     return {"op": "move", "x": x, "y": y, "z": z}
 
 
-class WetCell(RoomTasks, BodyMotion, FreeMotion, G1):
+class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, G1):
     model = "wet.xml"
+    worker = None
 
     def reset(self):
+        if hasattr(self, "_plan"):
+            self._clear_motion()
         mj.mj_resetData(self.m, self.d)
         self.bodies = {key: self.d.body(item.body) for key, item in ITEMS.items()}
         self._geom_item = {
@@ -81,6 +85,12 @@ class WetCell(RoomTasks, BodyMotion, FreeMotion, G1):
         self.contact_count = self._lost = 0
         self.active = self.error = self.held = self._plan = None
         self.status = "就绪"
+        self.reset_execution()
+
+    def cube_forecast(self):
+        from cube_observer import forecast
+
+        return forecast(self.dex.cube)
 
     def transforms(self):
         poses = self.robot_poses()
@@ -196,8 +206,8 @@ class WetCell(RoomTasks, BodyMotion, FreeMotion, G1):
         }
 
     def start(self, plan):
-        if self.busy:
-            raise ValueError("请先停止当前任务")
+        if self.busy or self.recovery_required:
+            raise ValueError("请先停止当前任务或重置魔方")
         self.route_points = []
         self.route_index = 0
         self.busy = True
@@ -207,13 +217,19 @@ class WetCell(RoomTasks, BodyMotion, FreeMotion, G1):
         self._next()
 
     def stop(self):
-        self.busy = False
-        self.active = self._plan = self.measuring = None
-        self.status = "已停止"
+        self.request_halt(HaltRequest(self.epoch + 1, HaltReason.STOP))
 
     def _fail(self, reason):
-        self.stop()
+        if self.dex.pen and self.dex.pen.lost:
+            self.emit("grasp_lost", object="pen")
+        self._clear_motion()
+        self.busy = False
         self.error = self.status = reason
+        self.phase = State.FAULT
+        if self.action:
+            self.emit("action_failed", action=self.action, reason=reason, state=self.state())
+        self.action = None
+        self.emit("fault", reason=reason)
 
     def _next(self):
         try:
@@ -228,6 +244,11 @@ class WetCell(RoomTasks, BodyMotion, FreeMotion, G1):
             else:
                 self.command(action)
         except StopIteration:
+            if self.pending_halt:
+                self._clear_motion()
+                self._halted()
+                return
+            self.phase = State.COMPLETED
             self._plan = None
             self.busy = False
             self.status = (
@@ -242,13 +263,13 @@ class WetCell(RoomTasks, BodyMotion, FreeMotion, G1):
         except ValueError as e:
             self._fail(str(e))
 
-    def precision(self, mode, seed=None):
-        self._workspace(False, mode, seed)
+    def precision(self, mode, seed=None, pen=None):
+        self._workspace(False, mode, seed, pen)
 
     def workspace(self, cloth):
         self._workspace(cloth, None)
 
-    def _workspace(self, cloth, precision, seed=None):
+    def _workspace(self, cloth, precision, seed=None, pen=None):
         if self.fabric == cloth and self.dex.mode == precision:
             return
         if self.held or self.world.carried or self.shirt.attached:
@@ -261,7 +282,7 @@ class WetCell(RoomTasks, BodyMotion, FreeMotion, G1):
             self.d.qpos[9:30] = self.saved_objects
         self.d.qvel[9:27] = 0.0
         self.fabric = cloth
-        self.dex.prepare(precision, seed)
+        self.dex.prepare(precision, seed, pen)
         self.world.precision = precision
         mj.mj_forward(self.m, self.d)
 
@@ -310,8 +331,8 @@ class WetCell(RoomTasks, BodyMotion, FreeMotion, G1):
             yield {"op": "open"}
             yield move(*path[-1][:2], 110)
 
-    def _sequence(self, plan):
-        for self.step_index, step in enumerate(plan):
+    def _single(self, plan):
+        for step in plan:
             op = self._task = step["op"]
             key = step.get("object")
             self.world.push_targets = []
@@ -539,6 +560,7 @@ class WetCell(RoomTasks, BodyMotion, FreeMotion, G1):
                 received_mw=round(received, 6),
             )
         self.results.append(result)
+        self.emit("measurement", result=result.copy())
 
     def _contacts(self):
         contacts = {}
@@ -552,36 +574,62 @@ class WetCell(RoomTasks, BodyMotion, FreeMotion, G1):
         held = None
         if len(contacts) == 2 and len(set(contacts.values())) == 1:
             held = next(iter(contacts.values()))
-        if (
-            self.held
-            and held != self.held
-            and not self.releasing
-            and self._task not in ("drop", "open", "interact", "grip")
-        ):
+        if self.held and held != self.held and not self.releasing:
             # A paused servo can briefly unload one pad on restart. Report raw
             # pad count immediately, but require 10 ms of loss to abort a carry.
             self._lost += 1
             if self._lost < 5:
                 return
-            self._fail(f"持物中断，{ITEMS[self.held].name}失去双侧接触")
+            lost, self.held = self.held, held
+            self.emit("grasp_lost", object=lost)
+            self._fail(f"持物中断，{ITEMS[lost].name}失去双侧接触")
         self._lost = 0
         self.held = held
 
-    def advance(self, ticks):
-        for _ in range(ticks):
-            if not self.busy:
-                break
-            try:
-                self.drive()
-            except ValueError as exc:
-                self._fail(str(exc))
-                break
+    def step_control(self):
+        if self.paused:
+            return
+        self.seq += 1
+        if self.phase == State.COMPLETED:
+            self.phase = State.HOLDING if self.grasp().object_id else State.READY
+        old_body = self.body_axes
+        old_ctrl = self.d.ctrl.copy()
+        try:
+            self.drive()
+            self._delta_body = self.body_axes - old_body
+            self._delta_ctrl = self.d.ctrl - old_ctrl
             if self.fabric:
                 self.cloth_ticks += 1
-                if self.cloth_ticks == 8:
-                    self.shirt.step(8 * self.m.opt.timestep, self.tcp, self.gap < 16)
+                if self.cloth_ticks == 4:
+                    self.shirt.step(4 * self.m.opt.timestep, self.tcp, self.gap < 16)
                     self.cloth_ticks = 0
+            pen = self.dex.pen
+            if pen and not pen.lost and not (self.busy and self._task == "spin"):
+                pen.step()
+                if pen.lost:
+                    self._fail("笔已脱手")
             self.world.advance(self)
             self._contacts()
+            if self._throw_tracking:
+                key, until = self._throw_tracking
+                if self.seq >= until:
+                    pos = self.world.position(key) if key not in self.bodies else self.position(key)
+                    self.last_throw = {
+                        "object": key,
+                        "position_mm": pos.tolist(),
+                        "in_bin": bool(
+                            abs(pos[0]) < 210 and -765 < pos[1] < -455 and pos[2] < -275
+                        ),
+                    }
+                    self._throw_tracking = None
             if self.busy and not self.active:
-                self._next()
+                if self.phase == State.BRAKING:
+                    self._halted()
+                else:
+                    self._next()
+        except ValueError as exc:
+            self._fail(str(exc))
+
+    def advance(self, ticks):
+        for _ in range(ticks):
+            self.step_control()

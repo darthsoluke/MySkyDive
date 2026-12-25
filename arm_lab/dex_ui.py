@@ -45,7 +45,7 @@ class ContactDisplay(QWidget):
 
 def task_menu(lab):
     menu = QMenu(lab)
-    pen = lab.cell.dex.pen
+    pen = lab.cell.mode == "pen"
     if pen and lab.cell.busy:
         menu.addAction("对笔杆施加反向力矩", lab.disturb)
     else:
@@ -62,7 +62,7 @@ def task_menu(lab):
             menu.addAction(
                 "本地正向滚转 120°", lambda: lab.manual("滚转 120°", {"op": "spin", "degrees": 120})
             )
-        if lab.cell.dex.cube.active:
+        if lab.cell.mode == "puzzle":
             for face in "URFDLB":
                 menu.addAction(
                     "转动 " + face + " 面 90°",

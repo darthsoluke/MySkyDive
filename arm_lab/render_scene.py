@@ -9,8 +9,10 @@ W, H = 1920, 1200
 
 class RenderScene:
     def __init__(self, world=None):
-        self.world = world
-        self.scene = world.scene if world else Scene()
+        from lab_world import VisualScene
+
+        self.scene = Scene()
+        self.visual = VisualScene(self.scene)
         self.names = [None, *self.scene.groups]
         if len(self.names) > 256:
             raise ValueError("Too many scene groups for the picking buffer")
@@ -56,14 +58,14 @@ class RenderScene:
                 model[index, 2, 3] = -100
         if self.garment is None:
             model[53, 2, 3] = -250
-        if self.garment is not None or (self.world and self.world.precision):
+        if self.garment is not None or (self.visual and self.visual.precision):
             model[43:49, 2, 3] = -250
             model[50:53, 2, 3] = -250
         mats = np.ascontiguousarray((model[self.links] @ self.local)[:, :3, :])
-        if self.world:
-            self.world.apply(mats)
+        if self.visual:
+            self.visual.apply(mats)
             for i in range(4):
-                lamp = self.world.objects[f"ceiling_light_{i + 1}"]
+                lamp = self.visual.objects[f"ceiling_light_{i + 1}"]
                 self.lamps[i] = lamp.power * (1.0 - lamp.damage)
         return mats
 

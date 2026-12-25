@@ -29,6 +29,8 @@ def check(window, bin_dir):
         camera.latest.publish(cv2.cvtColor(sample, cv2.COLOR_BGR2RGB))
         state = JointState(1, monotonic_ns(), np.zeros((2, 29)), np.zeros((2, 29)))
         assert camera.pair(state) is not None
+    worker = window.cell.process
+    assert worker.poll() is None
     window.show()
     QApplication.processEvents()
     for index in (0, 1, 6, 5):
@@ -43,3 +45,4 @@ def check(window, bin_dir):
         assert np.ptp(view.rgba[::10, ::10, 1]) > 64
         assert view.renderer.pick(960, 600) is not None
     window.close()
+    assert worker.poll() is not None

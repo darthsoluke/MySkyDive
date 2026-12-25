@@ -60,7 +60,7 @@ class ObjectState:
     fragments: dict = field(default_factory=dict)
 
 
-class LabWorld:
+class SceneLayout:
     def __init__(self, scene):
         self.scene = scene
         self.tokens = defaultdict(set)
@@ -84,6 +84,7 @@ class LabWorld:
         self.push_targets = []
         self.moving = set()
         self.changed = set()
+        self._static_catalog = {}
         self.bind_delta = np.zeros(3)
         self.attached = set()
         for key, g in self.scene.groups.items():
@@ -112,6 +113,23 @@ class LabWorld:
             )
             if parent:
                 self.attached.add(key)
+
+    def position(self, key):
+        obj = self.objects[key]
+        p = obj.base.copy()
+        if obj.parent in self.objects and not obj.detached:
+            parent = self.objects[obj.parent]
+            p = parent.base + axes((0, parent.angle, 0)) @ (p - parent.home)
+        return p
+
+
+class LabWorld(SceneLayout):
+    def visual(self):
+        return {
+            k: (o.base.copy(), o.angle, o.opened, o.power, o.liquid, o.dial, o.damage, o.detached)
+            for k in self.changed
+            for o in (self.objects[k],)
+        }
 
     def actions(self, key):
         o = self.objects[key]
@@ -142,14 +160,6 @@ class LabWorld:
                 ops += ["place", "drop", "throw", "return"]
         return ops + ["break", "restore"]
 
-    def position(self, key):
-        obj = self.objects[key]
-        p = obj.base.copy()
-        if obj.parent in self.objects and not obj.detached:
-            parent = self.objects[obj.parent]
-            p = parent.base + axes((0, parent.angle, 0)) @ (p - parent.home)
-        return p
-
     def target(self, key):
         o = self.objects[key]
         return self.position(key) + [0, 0, max(22.0, o.grasp)]
@@ -158,6 +168,13 @@ class LabWorld:
         records = []
         keys = (only,) if only else self.scene.objects
         for key in keys:
+            if (
+                key in self._static_catalog
+                and key not in self.changed
+                and self.objects[key].parent not in self.changed
+            ):
+                records.append(self._static_catalog[key].copy())
+                continue
             meta = self.scene.objects[key]
             obj = self.objects[key]
             flags = []
@@ -189,6 +206,8 @@ class LabWorld:
                 row["position_mm"] = (
                     (self.position(key) + [0, 0, obj.height * 0.5]).round(1).tolist()
                 )
+            if key not in self.changed and obj.parent not in self.changed:
+                self._static_catalog[key] = row.copy()
             records.append(row)
         return records
 
@@ -344,7 +363,7 @@ class LabWorld:
                 o.damage = u
             elif action in ("restore", "repair"):
                 o.damage = 0
-                o.fragments.clear()
+
                 o.base = base + (o.home - base) * f
                 o.angle = initial[0] * (1 - f)
                 o.opened = initial[1] * (1 - f)
@@ -373,6 +392,21 @@ class LabWorld:
             elif action in ("empty", "fill"):
                 o.liquid = initial[3] + (float(action == "fill") - initial[3]) * f
             yield None
+
+
+class VisualScene(SceneLayout):
+    """Renderer-local layout and debris cache, with no physics references."""
+
+    def sync(self, visual, mode):
+        if self.changed.difference(visual):
+            self.reset()
+        self.precision = mode
+        self.changed = set(visual)
+        for key, values in visual.items():
+            o = self.objects[key]
+            if values[6] < o.damage or not values[6]:
+                o.fragments.clear()
+            o.base, o.angle, o.opened, o.power, o.liquid, o.dial, o.damage, o.detached = values
 
     def apply(self, mats):
         for slot, (g, kind, delta) in self.parts.items():

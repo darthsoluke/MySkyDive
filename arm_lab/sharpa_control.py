@@ -75,6 +75,7 @@ class WaveHand:
         prefix = "aux_" if side == "left" else ""
         self.pads = [model.geom(prefix + k + "_pad").id for k in ("left", "right")]
         self.slides = data.qpos[37:39] if side == "left" else data.qpos[7:9]
+        self.owner = None
         self.independent(False)
         self.sync()
         self.angles[:] = self.ctrl
@@ -83,6 +84,13 @@ class WaveHand:
         # One set of collision surfaces at a time. The standard bench tasks
         # resolve grip with the parallel contact proxy and drive finger servos
         # from its actual aperture. Direct commands use the Wave mesh contacts.
+        if (
+            self.owner
+            and self.side == "right"
+            and enabled != self.manual
+            and (self.owner.held or self.owner.world.carried or self.owner.shirt.attached)
+        ):
+            raise ValueError("持物期间禁止切换碰撞面")
         self.manual = enabled
         self.m.geom_conaffinity[self.geoms] = 13 if enabled else 12
         self.m.geom_contype[self.pads] = 0 if enabled else 2
@@ -126,6 +134,8 @@ class WaveHand:
 class WaveControl:
     def reset_hands(self):
         self.hands = {s: WaveHand(self.m, self.d, s) for s in SIDES}
+        for hand in self.hands.values():
+            hand.owner = self
         mj.mj_forward(self.m, self.d)
 
     def hand_state(self):
@@ -135,7 +145,7 @@ class WaveControl:
         return self.hands["left"].poses() | self.hands["right"].poses()
 
     def hand_action(self, action):
-        self.releasing = action["arm"] == "right"
+        self.releasing = False
         hand = self.hands[action["arm"]]
         hand.independent(True)
         start = hand.ctrl.copy()

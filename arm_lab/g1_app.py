@@ -7,6 +7,17 @@ import os
 import sys
 import time
 import traceback
+
+if __name__ == "__main__":
+    import multiprocessing
+
+    multiprocessing.freeze_support()
+    if "--runtime-worker" in sys.argv:
+        from robot_runtime import main
+
+        main()
+        sys.exit(0)
+
 from functools import wraps
 from pathlib import Path
 
@@ -16,7 +27,6 @@ from dex_ui import ContactDisplay, task_menu
 from flow import Flow, Mark
 from lab_world import VERBS
 from planner_client import PlannerClient
-from plant import DT
 from PyQt6.QtCore import QSettings, QSignalBlocker, QStandardPaths, Qt, QTimer
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
@@ -32,9 +42,9 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from robot_backend import SimulationBackend
 from trace_panel import TracePanel
 from viewport import Viewport
-from wet_cell import WetCell
 
 BASE = Path(__file__).parent
 BIN = (
@@ -111,7 +121,7 @@ class Lab(QMainWindow):
         self.setStyleSheet((BASE / "lab_style.qss").read_text(encoding="utf8"))
         area = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1400, area.width() - 36), min(1000, area.height() - 60))
-        self.cell = WetCell()
+        self.cell = SimulationBackend()
         self.planner = PlannerClient(
             BIN / ("myskydive.exe" if sys.platform == "win32" else "myskydive"), parent=self
         )
@@ -130,6 +140,8 @@ class Lab(QMainWindow):
         self.tick_timer = QTimer(self)
         self.tick_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.tick_timer.timeout.connect(self.tick)
+        self.last = time.perf_counter()
+        self.tick_timer.start(16)
         self.refresh()
         self.request({"op": "providers"})
         QShortcut(QKeySequence("Escape"), self, activated=self.stop)
@@ -139,8 +151,8 @@ class Lab(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, "scope"):
-            self.scope.setVisible(event.size().width() >= 1190 and not self.cell.dex.mode)
-            self.hand_display.setVisible(event.size().width() >= 1190 and bool(self.cell.dex.mode))
+            self.scope.setVisible(event.size().width() >= 1190 and not self.cell.mode)
+            self.hand_display.setVisible(event.size().width() >= 1190 and bool(self.cell.mode))
             self.speed.setVisible(event.size().width() >= 1020)
 
     def build_ui(self):
@@ -425,18 +437,18 @@ class Lab(QMainWindow):
         self.loop.setEnabled(idle)
         self.fabric_btn.setText(
             {"pen": "转笔", "puzzle": "魔方"}.get(
-                self.cell.dex.mode, "衣物" if self.cell.fabric else "任务台"
+                self.cell.mode, "衣物" if self.cell.fabric else "任务台"
             )
             + " ▾"
         )
-        self.fabric_btn.setEnabled(idle or bool(busy and self.cell.dex.pen))
+        self.fabric_btn.setEnabled(idle or bool(busy and self.cell.mode == "pen"))
         self.base_menu.setEnabled(idle)
         self.action_menu.setEnabled(idle and bool(self.view.selected))
         self.prompt.setPlaceholderText(
             "输入转笔目标角度或要求还原魔方…"
-            if self.cell.dex.mode
+            if self.cell.mode
             else "说说下一步…"
-            if self.cell.held or self.cell.world.carried
+            if self.cell.held
             else "例如「夹起它，称重、测透光率，再放回原位」"
             if self.view.selected in self.cell.bodies
             else "选中物体，告诉 G1 要做什么…"
@@ -456,9 +468,9 @@ class Lab(QMainWindow):
         self.go.setEnabled(idle and bool(self.profiles))
         self.provider.setEnabled(idle and bool(self.profiles))
         s = self.cell.state()
-        self.scope.setVisible(self.width() >= 1190 and not self.cell.dex.mode)
-        self.hand_display.setVisible(self.width() >= 1190 and bool(self.cell.dex.mode))
-        if self.cell.dex.mode:
+        self.scope.setVisible(self.width() >= 1190 and not self.cell.mode)
+        self.hand_display.setVisible(self.width() >= 1190 and bool(self.cell.mode))
+        if self.cell.mode:
             self.hand_display.refresh(s)
         x, y, z = map(round, s["tcp_mm"])
         body = s["body"]
@@ -466,11 +478,11 @@ class Lab(QMainWindow):
         self.readout.setToolTip(
             f"底盘位移 / 朝向      手指 {x:+} {y:+} {z} mm   开度 {s['gap_mm']:.1f} mm"
         )
-        if self.cell.dex.pen:
+        if self.cell.mode == "pen":
             self.readout.setText(
                 f"ROLL  {s['dex']['accumulated_deg']:+.1f}°    {s['dex']['mass_g']:.1f} g"
             )
-        if self.cell.dex.cube.active:
+        if self.cell.mode == "puzzle":
             self.readout.setText(
                 "SOLVED" if s["dex"]["is_solved"] else f"{len(s['dex']['history'])} MOVES"
             )
@@ -503,7 +515,9 @@ class Lab(QMainWindow):
                         details += "    夹持中"
                 elif obj["role"] == "target":
                     other = obj.get("occupied_by")
-                    details += "\n" + (self.cell.scene.objects[other]["name"] if other else "空闲")
+                    details += "\n" + (
+                        self.view.renderer.scene.objects[other]["name"] if other else "空闲"
+                    )
                 self.position.setText(details)
 
     def cancel_request(self):
@@ -548,7 +562,8 @@ class Lab(QMainWindow):
         self.cancel_request()
         self.end_session()
         self.paused = self.view.paused = self.signal.busy = False
-        self.cell.stop()
+        if not self.cell.closed:
+            self.cell.stop()
         self.run = None
         self.flow.clear()
         self.meter.setText("●  SIM")
@@ -846,12 +861,11 @@ class Lab(QMainWindow):
             return
         if mode == "wet":
             return
-        self.cell.precision(mode)
+        self.cell.prepare(mode)
         if mode == "pen":
             prompt = "请让右手沿笔杆轴正向滚转一圈，误差 5 度以内停下。"
             note = "随机笔杆已就位，建议手动选择「转笔近景」。"
         else:
-            self.cell.dex.cube.scramble(3)
             prompt = "自主还原当前魔方，根据每一步的色块预测和实际结果继续。"
             note = "三阶魔方已随机打乱，建议手动选择「魔方近景」。"
         self.view.render_frame()
@@ -860,14 +874,14 @@ class Lab(QMainWindow):
         self.status(note)
 
     def disturb(self):
-        pen = self.cell.dex.pen
+        pen = self.cell.mode == "pen"
         if pen and self.cell.busy:
-            pen.disturb()
+            self.cell.disturb()
             self.trace.add("扰动", "对笔杆施加反向力矩，检查接触与滚转误差")
 
     def swap(self):
         try:
-            self.cell.workspace(not self.cell.fabric)
+            self.cell.prepare("wet" if self.cell.fabric else "cloth")
         except ValueError as e:
             self.status(str(e), True)
             return
@@ -878,10 +892,10 @@ class Lab(QMainWindow):
         self.status("已切换台面")
 
     def demo(self):
-        if self.cell.dex.pen:
+        if self.cell.mode == "pen":
             self.manual("闭环滚转 120°", {"op": "spin", "degrees": 120})
             return
-        if self.cell.dex.cube.active:
+        if self.cell.mode == "puzzle":
             self.manual("转动魔方 U 面", {"op": "twist", "face": "U", "turns": 1})
             return
         cloth = self.cell.fabric
@@ -926,7 +940,10 @@ class Lab(QMainWindow):
         self.trace.add("计划", " → ".join(self.flow.steps))
         self.last_action = None
         self.view.setFocus()
-        self.cell.start(tasks)
+        self.cell.start(
+            tasks, self.session.session_id if self.session else "local", self.run["decision"]
+        )
+        self.run["events"] = []
         self.flow.track(self.cell, False)
         self.last = self.window_start = time.perf_counter()
         self.frames = self.residual = 0
@@ -941,27 +958,35 @@ class Lab(QMainWindow):
         now = time.perf_counter()
         dt = min(now - self.last, 0.08)
         self.last = now
-        self.residual += dt
-        ticks = int(self.residual / DT)
-        self.residual -= ticks * DT
-        self.cell.advance(ticks)
+        if not self.cell.sync():
+            return
+        if self.run is None:
+            self.view.render_frame(dt)
+            self.refresh()
+            for event in self.cell.poll_events():
+                if event.kind == "fault":
+                    self.cancel_request()
+                    self.signal.busy = False
+                    self.flow.clear()
+                    self.report_error(event.detail["reason"])
+                    self.refresh()
+            return
         if self.cell.route_points and self.run.get("route_mm") != self.cell.route_points:
             route = self.run["route_mm"] = self.cell.route_points
             length = sum(math.dist(a, b) for a, b in itertools.pairwise(route))
             self.trace.add("路线", f"{len(route) - 1} 段  ·  {length / 1000:.2f} m")
         self.scope.sample(self.cell.tcp_speed)
         if self.run["motion_start_ms"] is None and (
-            (self.cell.dex.pen and abs(self.cell.dex.pen.d.qvel[-2]) > 0.1)
+            (self.cell.mode == "pen" and abs(self.cell.state()["dex"]["angular_speed_deg_s"]) > 5)
             or self.scope.last > 0.004
             or any(abs(a - b) > 0.1 for a, b in zip(self.cell.body_axes, self.run["base_start"]))
-            or max(abs(self.cell.d.qvel[:9])) > 0.1
-            or max(abs(self.cell.d.qvel[27:])) > 0.1
+            or self.cell.state()["joint_motion"]
         ):
             self.run["motion_start_ms"] = round((time.monotonic() - self.signal.started) * 1000)
             self.trace.add("响应", f"首次检测到运动  +{self.run['motion_start_ms']} ms")
         if self.cell.busy:
             if self.cell.status != self.last_action and (
-                not self.cell.dex.pen or self.last_action is None
+                self.cell.mode != "pen" or self.last_action is None
             ):
                 self.last_action = self.cell.status
                 self.trace.add("执行", self.last_action)
@@ -998,7 +1023,9 @@ class Lab(QMainWindow):
         return VENDORS[self.run["provider"]] + f"   {self.run['model_ms']} ms"
 
     def finish(self):
-        self.tick_timer.stop()
+        from dataclasses import asdict
+
+        self.run["events"] = [asdict(e) for e in self.cell.poll_events()]
         self.signal.busy = False
         self.signal.elapsed = time.monotonic() - self.signal.started
         self.scope.finished = True
@@ -1026,12 +1053,12 @@ class Lab(QMainWindow):
         ):
             impact = self.cell.last_throw
             result = "已落入回收箱" if impact["in_bin"] else f"落点 {impact['position_mm']} mm"
-        if self.cell.dex.pen and not failed:
-            info = self.cell.dex.pen.state()
+        if self.cell.mode == "pen" and not failed:
+            info = self.cell.state()["dex"]
             result = f"累计 {info['accumulated_deg']:+.2f}°   ·   {sum(v > 0 for v in info['contacts'].values())} 指接触"
             self.trace.add("反馈", result)
-        elif self.cell.dex.cube.active and not failed:
-            result = "六面已还原" if self.cell.dex.cube.state()["is_solved"] else "已更新 54 个色块"
+        elif self.cell.mode == "puzzle" and not failed:
+            result = "六面已还原" if self.cell.state()["dex"]["is_solved"] else "已更新 54 个色块"
             self.trace.add("反馈", result)
         self.status(result, bool(self.cell.error))
         self.inspector.adjustSize()
@@ -1053,7 +1080,9 @@ class Lab(QMainWindow):
         if self.session and self.run["provider"] != "local":
             task = self.session
             outcome = task.record(self.cell, self.run)
-            if task.closed and self.cell.status != "已停止" and len(task.steps) < 16:
+            if self.cell.error:
+                self.suspend_plan(self.cell.error)
+            elif task.closed and self.cell.status != "已停止" and len(task.steps) < 16:
                 if len(task.steps) >= 2 and not outcome["ok"] and task.steps[-1] == task.steps[-2]:
                     self.report_error("同一动作连续失败，已停止。请查看执行记录。")
                 else:
@@ -1062,8 +1091,11 @@ class Lab(QMainWindow):
             else:
                 self.end_session()
 
+        self.run = None
+
     def pause(self):
         self.paused = not self.paused
+        self.cell.pause(self.paused)
         self.view.paused = self.paused
         self.view.render_frame()
         self.flow.track(self.cell, self.paused)
@@ -1080,21 +1112,23 @@ class Lab(QMainWindow):
     @guarded
     def stop(self, checked=False):
         self.interrupted = None
-        self.end_session()
         if self.pending:
             self.flow.clear()
         self.cancel_request()
         self.signal.busy = False
         self.pending = self.paused = self.view.paused = False
-        if self.cell.busy:
-            self.cell.stop()
+        self.cell.stop()
+        if self.run is not None:
             self.finish()
+        self.end_session()
+        self.tick_timer.start(16)
         self.status("已停止")
         self.refresh()
 
     def reset(self):
         self.stop()
         self.cell.reset()
+        self.cell.poll_events()
         self.scope.reset()
         self.signal.elapsed = None
         self.trace.clear()
@@ -1107,7 +1141,9 @@ class Lab(QMainWindow):
         self.status("已重置，点选物体或直接输入指令。")
 
     def closeEvent(self, event):
-        self.stop()
+        self.tick_timer.stop()
+        self.cancel_request()
+        self.cell.close()
         self.planner.close()
         self.view.close_renderer()
         super().closeEvent(event)

@@ -30,7 +30,7 @@ class Viewport(QWidget):
         self.cell = cell
         self.paused = False
         self.camera = Camera()
-        self.renderer = Renderer(cell.world)
+        self.renderer = Renderer()
         self.refinement = QTimer(self)
         self.refinement.setTimerType(Qt.TimerType.PreciseTimer)
         self.refinement.setInterval(17)
@@ -182,13 +182,15 @@ class Viewport(QWidget):
             self.camera.at = at + (aim - at) * t
             if t >= 1:
                 self.approach = None
+        frame = self.cell.snapshot()
+        self.renderer.visual.sync(frame.visual, frame.robot["dex"]["mode"])
         self.renderer.draw(
-            self.cell.transforms(),
+            frame.poses,
             self.camera,
             self.selected,
             dt,
             self.cell.measuring,
-            self.cell.shirt.positions if self.cell.fabric else None,
+            frame.garment,
         )
         self.hud.cache.clear()
         self.hud.set_hover(self.hit(self.pointer) if self.drag is None and not self.keys else None)

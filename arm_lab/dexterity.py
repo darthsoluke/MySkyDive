@@ -36,11 +36,11 @@ class Dexterity:
         self.pen = None
         self.mode = None
 
-    def prepare(self, kind, seed=None):
+    def prepare(self, kind, seed=None, pen=None):
         if self.mode == kind:
             return
         self.mode = kind
-        self.pen = Pen(seed) if kind == "pen" else None
+        self.pen = (pen or Pen(seed)) if kind == "pen" else None
         self.cube.active = kind == "puzzle"
 
     def poses(self, cell):
@@ -93,7 +93,8 @@ class Dexterity:
             yield {"op": "open"}
             cell.status = "移动到操作台"
             yield {"op": "move", "x": 0, "y": -45, "z": 162}
-            cell.precision(mode)
+            pen = (yield from cell.solve_motion(Pen)) if mode == "pen" else None
+            cell.precision(mode, pen=pen)
         if op == "scramble":
             self.cube.scramble(step.get("count") or 3)
             cell.status = "随机打乱魔方"
@@ -101,6 +102,8 @@ class Dexterity:
         elif op == "twist":
             yield from self.cube.turn(cell, step["face"], step["turns"])
         else:
-            for _ in self.pen.roll(step["degrees"]):
+            if cell.worker:
+                cell.worker.invalidate()
+            for _ in self.pen.roll(step["degrees"], cell.worker):
                 cell.status = f"五指滚转  {np.degrees(self.pen.angle):+.0f}° / {np.degrees(self.pen.target):+.0f}°"
                 yield None

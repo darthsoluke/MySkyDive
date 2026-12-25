@@ -61,6 +61,8 @@ class Garment:
         self._distant = np.triu(
             np.subtract.outer(dx, dx) ** 2 + np.subtract.outer(dy, dy) ** 2 > 27**2
         )
+        self._distance = np.empty_like(self._distant, dtype=float)
+        self._dy2 = np.empty_like(self._distance)
         self._grip = None
         self._tcp = None
         self._closed = False
@@ -129,7 +131,12 @@ class Garment:
 
         # Resolve overlap between spatially adjacent layers along the table normal.
         x, y, z = p.T
-        distance = np.subtract.outer(x, x) ** 2 + np.subtract.outer(y, y) ** 2
+        distance = self._distance
+        np.subtract.outer(x, x, out=distance)
+        np.square(distance, out=distance)
+        np.subtract.outer(y, y, out=self._dy2)
+        np.square(self._dy2, out=self._dy2)
+        distance += self._dy2
         i, j = np.nonzero(self._distant & (distance < 11**2))
         support = z <= 1.60001
         if len(i):

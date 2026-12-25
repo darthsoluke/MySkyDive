@@ -20,22 +20,21 @@ class Session:
         self.closed = closed
         self.steps = []
         self.start_dex = self.observation(view.cell)["dex"]
-        self.start_body = view.cell.body_state()["body"]
+        self.start_body = view.cell.state()["body"]
         self.start = time.monotonic()
 
     @staticmethod
     def observation(cell):
-        state = cell.state()
+        state = cell.state().copy()
+        state["dex"] = state["dex"].copy()
         dex = state["dex"]
         if not dex["mode"]:
             state["bench_parking"] = cell.bench_parking()
         if dex["mode"] == "puzzle":
-            from cube_observer import forecast
-
             # The assistant can see the current state, never the setup sequence.
             dex.pop("history")
             dex.pop("events")
-            dex.update(forecast(cell.dex.cube))
+            dex.update(cell.cube_forecast())
         return state
 
     def request(self, view, history):
@@ -104,26 +103,30 @@ class Session:
         return payload
 
     def record(self, cell, run):
-        state = run["state"]
-        current = state["dex"]
-        outcome = {
-            "ok": not run["error"] and state["status"] != "已停止",
-            "status": state["status"],
-            "held": state["held"],
-            "tcp": state["tcp_mm"],
-            "base": state["base_center_mm"],
-            "results": state["results"][run["start_reading"] :],
-        }
-        if state["route_mm"]:
-            outcome["route_mm"] = state["route_mm"]
-        if state.get("finger_push_mm"):
-            outcome["pushed"] = state["finger_push_mm"]
-        if current["mode"] == "pen":
-            outcome.update(roll_deg=current["accumulated_deg"], lost=current["lost"])
-        elif current["mode"] == "puzzle":
-            outcome.update(solved=current["is_solved"], facelets=current["facelets"])
-        for action in run["plan"]:
-            self.steps.append({"action": action, "outcome": outcome})
+        outcome = {"ok": False, "status": run["state"]["status"]}
+        for event in run["events"]:
+            if event["kind"] != "action_finished":
+                continue
+            detail = event["detail"]
+            state = detail["state"]
+            current = state["dex"]
+            outcome = {
+                "ok": True,
+                "status": "已完成",
+                "held": state["held"],
+                "tcp": state["tcp_mm"],
+                "base": state["base_center_mm"],
+                "results": state["results"][detail["start_reading"] :],
+            }
+            if state["route_mm"]:
+                outcome["route_mm"] = state["route_mm"]
+            if state.get("finger_push_mm"):
+                outcome["pushed"] = state["finger_push_mm"]
+            if current["mode"] == "pen":
+                outcome.update(roll_deg=current["accumulated_deg"], lost=current["lost"])
+            elif current["mode"] == "puzzle":
+                outcome.update(solved=current["is_solved"], facelets=current["facelets"])
+            self.steps.append({"action": detail["action"], "outcome": outcome})
         return outcome
 
     def history(self):

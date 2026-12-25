@@ -176,6 +176,11 @@ def _stance_candidates(point, angle):
 
 
 class Mobility:
+    def solve_motion(self, fn, *args):
+        if self.worker is None:
+            return fn(*args)
+        return (yield from self.worker.solve(fn, *args))
+
     def bench_parking(self):
         """Reachable drive goals along the four normals of the movable island."""
         bench = self.world.objects["bench"]
@@ -183,11 +188,15 @@ class Mobility:
             return {}
         low, high = self.scene.bounds[self.scene.groups["bench"]]
         half = 5 * (np.asarray(high) - low)[[1, 0]]
-        floor = _Floor(self.obstacles, BASE + self.body_axes[:2])
+        return self.parking_from(bench.base[:2], half, self.obstacles, BASE + self.body_axes[:2])
+
+    @staticmethod
+    def parking_from(center, half, obstacles, base):
+        floor = _Floor(obstacles, base)
         goals = {}
         for side, yaw in (("home", 0), ("far", 180), ("left", -90), ("right", 90)):
             outward = -_forward(yaw)
-            edge = bench.base[:2] + outward * (half @ abs(outward))
+            edge = center + outward * (half @ abs(outward))
             candidates = edge + np.arange(RADIUS + 45, 1450, 75)[:, None] * outward
             for point in candidates[floor.clear(candidates)]:
                 if floor.route(point) is not None:
@@ -224,7 +233,7 @@ class Mobility:
         destination += np.array([forward[1], -forward[0]]) * (step.get("right") or 0)
         heading = yaw + (step.get("turn") or 0) if step.get("yaw") is None else step["yaw"]
         floor = _Floor(self.obstacles, BASE + self.body_axes[:2])
-        route = floor.route(destination)
+        route = yield from self.solve_motion(floor.route, destination)
         if route is None:
             raise ValueError("目标点被占用或通道不通，底盘未移动。靠近物体请用“驶向这里”。")
         yield from self._travel(route)
@@ -248,14 +257,16 @@ class Mobility:
 
     def park(self):
         self.approach_angles = {}
-        path = _Floor(self.obstacles, BASE + self.body_axes[:2]).route(BASE)
+        path = yield from self.solve_motion(
+            _Floor(self.obstacles, BASE + self.body_axes[:2]).route, BASE
+        )
         if path is None:
             raise ValueError("返回中央台的通道被挡住")
         yield from self._dock(path, 0, 300, 0)
 
     def navigate(self, point):
         floor = _Floor(self.obstacles, BASE + self.body_axes[:2])
-        route = floor.near(point[:2])
+        route = yield from self.solve_motion(floor.near, point[:2].copy())
         dx, dy = point[:2] - route[-1]
         heading = np.degrees(np.arctan2(dx, -dy))
         yield from self._dock(route, heading, max(300, self.body_axes[3]), 0)
@@ -277,6 +288,15 @@ class Mobility:
             yield from self.park()
             return
         floor = _Floor(self.obstacles, center)
+        path, heading, height, tilt, angle = yield from self.solve_motion(
+            self._stance, floor, point.copy(), center, yaw, lift
+        )
+        if angle:
+            self.approach_angles = {"roll": -angle, "pitch": 0.0, "yaw": float(heading)}
+        yield from self._dock(path, heading, height, tilt)
+
+    @staticmethod
+    def _stance(floor, point, center, yaw, lift):
         # Prefer a vertical grip. Reach deeper shelves with an inclined tool,
         # retaining both the 120 mm withdrawal and the physical joint lengths.
         for angle in (0, 30, 55, 75, 90, 105, 120, 135, 150):
@@ -294,10 +314,7 @@ class Mobility:
                 end = np.array([x, y])
                 path = floor.route(end)
                 if path is not None:
-                    if angle:
-                        self.approach_angles = {"roll": -angle, "pitch": 0.0, "yaw": float(heading)}
-                    yield from self._dock(path, heading, height, tilt)
-                    return
+                    return path, heading, height, tilt, angle
                 # This entire line-of-sight region is disconnected from the base.
                 order = order[1:]
                 order = order[floor._limit(end, candidates[order, :2]) <= 1]

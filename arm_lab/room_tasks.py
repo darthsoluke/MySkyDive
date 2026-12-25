@@ -57,6 +57,7 @@ class RoomTasks(Mobility):
                 box = np.array(box) + [dx, dy, dx, dy]
             current.append(box)
         self.obstacles = current
+        self.scene_revision = getattr(self, "scene_revision", 0) + 1
 
     def room_target(self, key):
         if key in self.bodies:
@@ -149,8 +150,10 @@ class RoomTasks(Mobility):
             if key in self.bodies and action == "break":
                 self.m.geom_contype[self.m.geom_bodyid == self.bodies[key].id] = 0
                 self.m.geom_conaffinity[self.m.geom_bodyid == self.bodies[key].id] = 0
-            yield from world.animate(self, key, action)
-            self.update_obstacles()
+            try:
+                yield from world.animate(self, key, action)
+            finally:
+                self.update_obstacles()
             return
         if op == "pick":
             yield from self.room_pick(key)

@@ -126,7 +126,8 @@ class FreeMotion:
     def _phases(self, duration):
         ticks = max(1, round(duration / self.m.opt.timestep))
         for i in range(1, ticks + 1):
-            yield i / ticks
+            self.progress = i / ticks
+            yield self.progress
 
     def _line(self, target, tool, duration):
         start = self.p.copy()
@@ -214,6 +215,9 @@ class FreeMotion:
         release_tick = max(1, round(release / self.m.opt.timestep))
         for tick, _ in enumerate(path, 1):
             if tick == release_tick:
+                key = self.held or self.world.carried
+                if key:
+                    self._throw_tracking = (key, self.seq + 600)
                 self.releasing = True
                 self.jaw = OPEN
                 self.d.ctrl[7:9] = OPEN
