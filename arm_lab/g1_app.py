@@ -1,6 +1,8 @@
 """MSD wet lab. The model proposes a task. Only WetCell can move the simulated arm."""
 
+import itertools
 import json
+import math
 import os
 import sys
 import time
@@ -14,7 +16,7 @@ from dex_ui import ContactDisplay, task_menu
 from flow import Flow, Mark
 from lab_world import VERBS
 from plant import DT
-from PyQt6.QtCore import QProcess, QStandardPaths, Qt, QTimer
+from PyQt6.QtCore import QProcess, QSettings, QSignalBlocker, QStandardPaths, Qt, QTimer
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
@@ -109,7 +111,8 @@ class Lab(QMainWindow):
         area = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1400, area.width() - 36), min(1000, area.height() - 60))
         self.cell = WetCell()
-        self.port = None
+        self.port = self.worker = None
+        self.interrupted = None
         self.paused = False
         self.pending = False
         self.run = None
@@ -217,6 +220,8 @@ class Lab(QMainWindow):
         self.message.setWordWrap(True)
         self.message.setFixedHeight(40)
         self.readout = label(state, "", "meta")
+        self.resume_btn = button(state, "继续规划", self.resume_plan)
+        self.resume_btn.setToolTip("保留已完成动作，从当前画面和反馈继续")
         self.pause_btn = button(state, "暂停", self.pause)
         self.stop_btn = button(state, "停止", self.stop, "stop")
         self.stop_btn.setToolTip("Esc")
@@ -241,9 +246,26 @@ class Lab(QMainWindow):
         self.provider.setObjectName("flat")
         for vendor, name in VENDORS.items():
             self.provider.addItem(name, vendor)
+        self.preferences = QSettings()
+        self.provider.setCurrentIndex(
+            self.provider.findData(self.preferences.value("planner", "deepseek"))
+        )
         self.provider.setMinimumWidth(158)
         self.provider.currentIndexChanged.connect(self.provider_hint)
+        self.provider.setAccessibleName("模型服务")
         line.addWidget(self.provider)
+        self.model = QComboBox()
+        self.model.setObjectName("plannerModel")
+        self.model.setAccessibleName("规划模型")
+        self.model.setFixedWidth(208)
+        self.model.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.model.setMaxVisibleItems(12)
+        self.model.view().setMinimumWidth(290)
+        self.model.activated.connect(self.choose_model)
+        line.addWidget(self.model)
+        self.reload_models = button(line, "↻", self.refresh_models, "flat")
+        self.reload_models.setAccessibleName("刷新模型列表")
+        self.reload_models.setToolTip("读取本机 ChatGPT 目录或请求当前 API 的模型列表")
         self.go = button(line, "↑", self.submit, "go")
         self.go.setToolTip("执行  ·  Enter")
         layout.addWidget(composer)
@@ -260,18 +282,54 @@ class Lab(QMainWindow):
     def loop_mode(self, on):
         self.loop.setText("闭环" if on else "单次")
 
+    def load_models(self):
+        vendor = self.provider.currentData()
+        profile = self.profiles[vendor]
+        ids = [*profile["models"], *self.preferences.value(f"catalog/{vendor}", [], type=list)]
+        selected = self.preferences.value(f"model/{vendor}", profile["model"])
+        editable = vendor != "chatgpt"
+        if editable:
+            ids.append(selected)
+        new_editor = editable and not self.model.isEditable()
+        with QSignalBlocker(self.model):
+            self.model.clear()
+            self.model.setEditable(editable)
+            self.model.addItems(list(dict.fromkeys(ids)))
+            if selected in ids:
+                self.model.setCurrentText(selected)
+            if new_editor:
+                editor = self.model.lineEdit()
+                editor.setMaxLength(200)
+                editor.editingFinished.connect(self.choose_model)
+        self.model.setToolTip(self.model.currentText() + ("  ·  可输入模型 ID" if editable else ""))
+        self.provider.setToolTip(profile["hint"] if not profile["ready"] else VENDORS[vendor])
+
     def provider_hint(self):
-        if self.pending:
-            self.stop()
+        vendor = self.provider.currentData()
+        self.preferences.setValue("planner", vendor)
         self.history.clear()
-        p = self.profiles.get(self.provider.currentData())
-        if not p:
+        if vendor in self.profiles:
+            self.load_models()
+            self.choose_model()
+            self.refresh()
+
+    def choose_model(self):
+        vendor = self.provider.currentData()
+        model = self.model.currentText().strip()
+        if not model or vendor not in self.profiles:
             return
-        self.provider.setToolTip(p["model"] if p["ready"] else p["hint"])
-        if not p["ready"]:
-            self.status(p["hint"], True)
-        else:
-            self.status("已选择 " + VENDORS[p["id"]] + "  ·  " + p["model"])
+        key = f"model/{vendor}"
+        if self.preferences.value(key) != model:
+            self.history.clear()
+            self.preferences.setValue(key, model)
+        self.model.setToolTip(model)
+        p = self.profiles[vendor]
+        self.status(f"{VENDORS[vendor]}  ·  {model}" if p["ready"] else p["hint"], not p["ready"])
+
+    def refresh_models(self):
+        self.status("正在读取模型列表…")
+        self.request({"op": "models", "provider": self.provider.currentData()})
+        self.refresh()
 
     def selection_hint(self):
         if self.message.text().startswith("已选中  ") and self.view.selected:
@@ -376,11 +434,20 @@ class Lab(QMainWindow):
             if self.view.selected in self.cell.bodies
             else "选中物体，告诉 G1 要做什么…"
         )
+        self.resume_btn.setVisible(idle and self.interrupted is not None)
+        self.resume_btn.setEnabled(self.port is None)
         self.pause_btn.setVisible(busy)
         self.pause_btn.setText("继续" if self.paused else "暂停")
         self.stop_btn.setVisible(not idle)
-        for control in (self.demo_btn, self.go, self.provider):
-            control.setEnabled(idle)
+        self.reload_models.setEnabled(
+            idle
+            and not self.port
+            and self.profiles.get(self.provider.currentData(), {}).get("ready", False)
+        )
+        self.model.setEnabled(idle and not self.port and bool(self.profiles))
+        self.demo_btn.setEnabled(idle)
+        self.go.setEnabled(idle and not self.port and bool(self.profiles))
+        self.provider.setEnabled(idle and not self.port)
         s = self.cell.state()
         self.scope.setVisible(self.width() >= 1190 and not self.cell.dex.mode)
         self.hand_display.setVisible(self.width() >= 1190 and bool(self.cell.dex.mode))
@@ -433,15 +500,45 @@ class Lab(QMainWindow):
                 self.position.setText(details)
 
     def cancel_request(self):
-        # Invalidate before kill: errorOccurred and finished may both fire.
-        proc, self.port = self.port, None
+        proc, self.worker = self.worker, None
+        self.port = None
         self.pending = False
-        if proc is None:
+        if proc is not None:
+            proc.deadline.stop()
+            if proc.state() != QProcess.ProcessState.NotRunning:
+                proc.kill()
+                proc.waitForFinished(150)
+            else:
+                proc.deleteLater()
+
+    def worker_stopped(self, proc):
+        if self.worker is not proc:
             return
-        if proc.state() == QProcess.ProcessState.NotRunning:
-            proc.deleteLater()
+        if self.port is proc:
+            self.receive(proc, -1)
         else:
-            proc.kill()
+            self.cancel_request()
+
+    def suspend_plan(self, text):
+        if self.session is not None:
+            self.interrupted, self.session = self.session, None
+            self.trace.add("中断", f"已保留 {len(self.interrupted.steps)} 步执行结果")
+        self.report_error(text)
+        self.refresh()
+
+    @guarded
+    def resume_plan(self, checked=False):
+        if self.interrupted is None or self.port or self.cell.busy:
+            return
+        if not self.model.currentText().strip():
+            self.status("请选择模型再继续。", True)
+            return
+        self.session, self.interrupted = self.interrupted, None
+        self.session.provider = self.provider.currentData()
+        self.session.model = self.model.currentText().strip()
+        self.trace.add("继续", self.session.prompt)
+        self.signal.push(self.session.prompt)
+        self.decide()
 
     def report_error(self, text):
         self.end_session()
@@ -472,27 +569,28 @@ class Lab(QMainWindow):
     def request(self, payload):
         self.seq += 1
         data = json.dumps(dict(payload, id=self.seq), ensure_ascii=False, allow_nan=False)
-        proc = QProcess(self)
-        self.port = proc
+        if self.worker is None:
+            proc = self.worker = QProcess(self)
+            proc.setStandardErrorFile(QProcess.nullDevice())
+            proc.readyReadStandardOutput.connect(lambda: self.receive(proc, 0))
+            proc.finished.connect(lambda *_: self.worker_stopped(proc))
+            proc.finished.connect(proc.deleteLater)
+            proc.errorOccurred.connect(lambda _: self.worker_stopped(proc))
+            proc.deadline = QTimer(proc)
+            proc.deadline.setSingleShot(True)
+            proc.deadline.timeout.connect(lambda: self.receive(proc, -2))
+        proc = self.port = self.worker
         proc.vendor = payload.get("provider")
-        proc.prompt = payload.get("prompt")
-        proc.setStandardErrorFile(QProcess.nullDevice())
-        proc.finished.connect(lambda code, _: self.receive(proc, code))
-        proc.finished.connect(proc.deleteLater)
-        proc.errorOccurred.connect(lambda _: self.receive(proc, -1))
-        deadline = QTimer(proc)
-        deadline.setSingleShot(True)
-        deadline.timeout.connect(lambda: self.receive(proc, -2))
-        deadline.start(40000)
-        proc.start(
-            str(BIN / ("myskydive.exe" if sys.platform == "win32" else "myskydive")), ["lab"]
-        )
+        proc.op = payload.get("op")
+        proc.deadline.start(40000)
+        if proc.state() == QProcess.ProcessState.NotRunning:
+            proc.start(
+                str(BIN / ("myskydive.exe" if sys.platform == "win32" else "myskydive")), ["lab"]
+            )
         if self.port is proc:
             packet = (data + "\n").encode()
             if proc.write(packet) != len(packet):
                 self.receive(proc, -1)
-            else:
-                proc.closeWriteChannel()
 
     @guarded
     def submit(self, checked=False):
@@ -503,15 +601,21 @@ class Lab(QMainWindow):
             self.status("正在读取模型配置，请稍候。")
             return
         provider = self.provider.currentData()
+        model = self.model.currentText().strip()
+        if not model:
+            self.status("请选择或输入模型 ID。", True)
+            return
+        self.choose_model()
         catalog = self.view.catalog()
         if self.view.selected and self.view.selected not in catalog:
             self.select(None)
             self.status("选中的物体已不在场景中，请重新选择。", True)
             return
+        self.interrupted = None
         self.scope.reset()
         self.signal.push(text)
         self.trace.add("指令", text)
-        self.session = Session(text, provider, self.view, self.loop.isChecked())
+        self.session = Session(text, provider, self.view, self.loop.isChecked(), model)
         self.decide()
 
     def end_session(self):
@@ -530,16 +634,27 @@ class Lab(QMainWindow):
         self.refresh()
         seq = len(task.steps) + 1
         self.trace.add("观察", f"第 {seq} 次观察  ·  {self.cell.status}")
-        self.status(f"{VENDORS[task.provider]}  /  第 {seq} 次决策…")
+        self.status(f"{task.model}  /  第 {seq} 次决策…")
         self.request(task.request(self.view, self.history))
 
     @guarded
     def receive(self, proc, code):
         if self.port is not proc:
             return
-        data = bytes(proc.readAllStandardOutput()) if not code else b""
-        self.cancel_request()
-        if proc.vendor is not None:
+        if code:
+            self.cancel_request()
+        else:
+            if not proc.canReadLine():
+                return
+            data = bytes(proc.readLine())
+            proc.deadline.stop()
+            self.port = None
+            self.pending = False
+        if proc.op == "models":
+            self.refresh()
+            if proc.vendor != self.provider.currentData():
+                return
+        elif proc.vendor is not None:
             self.signal.busy = False
             self.flow.clear()
             self.refresh()
@@ -550,7 +665,7 @@ class Lab(QMainWindow):
                 -2: "模型响应超时，已取消请求。",
                 -1: "MSD 控制服务启动或通信失败，请检查安装目录。",
             }.get(code, f"MSD 控制服务异常退出（{code}）。")
-            self.report_error(text)
+            self.suspend_plan(text)
             return
         try:
             result = json.loads(data)
@@ -560,7 +675,16 @@ class Lab(QMainWindow):
             self.report_error("MSD 响应无效或请求编号不匹配。")
             return
         if "error" in result:
-            self.report_error(str(result["error"]))
+            self.suspend_plan(str(result["error"]))
+            return
+        if proc.op == "models":
+            ids = result["models"]
+            if proc.vendor == "chatgpt":
+                self.profiles[proc.vendor]["models"] = ids
+            else:
+                self.preferences.setValue(f"catalog/{proc.vendor}", ids)
+            self.load_models()
+            self.status(f"已读取 {len(ids)} 个模型  ·  {self.model.currentText()}")
             return
         if proc.vendor is None:
             for p in result["providers"]:
@@ -573,6 +697,8 @@ class Lab(QMainWindow):
                 suffix = "" if p["ready"] else " · 未配置"
                 self.provider.setItemText(i, VENDORS[p["id"]] + suffix)
                 self.profiles[p["id"]] = p
+            self.load_models()
+            self.refresh()
             return
         plan = result.get("plan")
         if (
@@ -592,7 +718,9 @@ class Lab(QMainWindow):
                 return
         self.trace.add(
             "模型",
-            VENDORS[proc.vendor] + f" · {result['ms']} ms\n" + result["message"],
+            VENDORS[proc.vendor]
+            + f" · {result['model']} · {result['ms']} ms\n"
+            + result["message"],
         )
         tasks = []
         for action in plan:
@@ -627,7 +755,10 @@ class Lab(QMainWindow):
         self.execute([step], "local", 0, title)
 
     def drive(self, params):
-        self.manual("移动底盘", dict(op="drive", **params))
+        if "object" in params:
+            self.manual("驶向物体", dict(op="navigate", **params))
+        else:
+            self.manual("移动底盘", dict(op="drive", **params))
 
     def base_controls(self):
         menu = QMenu(self)
@@ -796,12 +927,14 @@ class Lab(QMainWindow):
         )
 
     def execute(self, tasks, provider, ms, manual_title=None):
+        self.interrupted = None
         self.scope.reset()
         self.run = {
             "manual": manual_title,
             "decision": 1 + len(self.session.steps) if self.session else 0,
             "provider": provider,
             "model_ms": ms,
+            "model": self.session.model if self.session and provider != "local" else None,
             "start_reading": len(self.cell.results),
             "plan": tasks,
             "initial": self.cell.objects(),
@@ -841,6 +974,10 @@ class Lab(QMainWindow):
         ticks = int(self.residual / DT)
         self.residual -= ticks * DT
         self.cell.advance(ticks)
+        if self.cell.route_points and self.run.get("route_mm") != self.cell.route_points:
+            route = self.run["route_mm"] = self.cell.route_points
+            length = sum(math.dist(a, b) for a, b in itertools.pairwise(route))
+            self.trace.add("路线", f"{len(route) - 1} 段  ·  {length / 1000:.2f} m")
         self.scope.sample(self.cell.tcp_speed)
         if self.run["motion_start_ms"] is None and (
             (self.cell.dex.pen and abs(self.cell.dex.pen.d.qvel[-2]) > 0.1)
@@ -971,6 +1108,7 @@ class Lab(QMainWindow):
 
     @guarded
     def stop(self, checked=False):
+        self.interrupted = None
         self.end_session()
         if self.port:
             self.flow.clear()
@@ -999,6 +1137,7 @@ class Lab(QMainWindow):
 
     def closeEvent(self, event):
         self.stop()
+        self.cancel_request()
         self.view.close_renderer()
         super().closeEvent(event)
 

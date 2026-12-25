@@ -6,8 +6,9 @@ import time
 
 import numpy as np
 from inspect_hud import Highlights, ease
-from PyQt6.QtCore import QEvent, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QImage, QPainter
+from mobility import BASE
+from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import QApplication, QLineEdit, QWidget
 from render_scene import H, W
 from scene import Camera
@@ -213,6 +214,47 @@ class Viewport(QWidget):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.drawImage(self.bounds(), self.image)
         self.hud.draw(painter)
+        if self.cell.busy and self.cell.route_points:
+            self.draw_route(painter)
+
+    def draw_route(self, painter):
+        """Tabletop plan, independent of the operator's camera."""
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        frame = self.bounds()
+        size = min(188.0, frame.height() * 0.31)
+        painter.translate(frame.left() + 16, frame.top() + 16)
+        painter.setPen(QPen(QColor("#615970"), 1))
+        painter.setBrush(QColor(9, 9, 17, 226))
+        painter.drawRoundedRect(QRectF(0, 0, size, size), 8, 8)
+        painter.translate(size / 2, size / 2)
+        scale = size / 8280
+
+        def point(xy):
+            return QPointF((195 - xy[0]) * scale, (xy[1] + 310) * scale)
+
+        for x0, y0, x1, y1 in self.cell.obstacles:
+            painter.fillRect(QRectF(point((x1, y0)), point((x0, y1))), QColor("#494457"))
+        path = [point(p) for p in self.cell.route_points]
+        current = point(BASE + self.cell.body_axes[:2])
+        index = self.cell.route_index
+        painter.setPen(QPen(QColor("#736682"), 2))
+        painter.drawPolyline(QPolygonF(path[:index] + [current]))
+        painter.setPen(QPen(QColor("#82f5eb"), 2))
+        painter.drawPolyline(QPolygonF([current] + path[index:]))
+        painter.setBrush(QColor("#82f5eb"))
+        for p in path[index:-1]:
+            painter.drawEllipse(p, 1.7, 1.7)
+        painter.setBrush(QColor("#ff58b4"))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(path[-1], 4.5, 4.5)
+        painter.translate(current)
+        painter.rotate(-float(self.cell.body_axes[2]))
+        painter.setBrush(QColor("#ffffff"))
+        painter.drawPolygon(
+            QPolygonF([QPointF(0, -8), QPointF(-5, 5), QPointF(0, 3), QPointF(5, 5)])
+        )
+        painter.restore()
 
     def enterEvent(self, event):
         self.pointer = event.position()
@@ -262,6 +304,11 @@ class Viewport(QWidget):
         ):
             key = self.hit(pt)
             if event.modifiers() & Qt.KeyboardModifier.ShiftModifier and key:
+                if key != "room":
+                    self.driveRequested.emit({"object": key})
+                    self.drag = None
+                    self.setCursor(Qt.CursorShape.CrossCursor)
+                    return
                 rect = self.bounds()
                 x = min(W - 1, int(W * (pt.x() - rect.x()) / rect.width()))
                 y = min(H - 1, int(H * (pt.y() - rect.y()) / rect.height()))

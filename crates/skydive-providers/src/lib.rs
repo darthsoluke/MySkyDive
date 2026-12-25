@@ -22,6 +22,9 @@ pub enum ProviderError {
     #[error("authentication error: {0}")]
     Auth(String),
 
+    #[error("connection failed: {0}")]
+    Connect(&'static str),
+
     #[error("HTTP provider error: {0}")]
     Http(String),
 

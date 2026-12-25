@@ -40,3 +40,8 @@ QMenu::item {padding:6px 22px 6px 14px;}
 QMenu::item:selected {background:#502547;color:#ff8fcf}
 QMenu::item:disabled {color:#77ebdc}
 QMenu::separator {height:1px;background:#3d3046;margin:4px 6px}
+
+QComboBox#plannerModel {background:#191120; color:#8befef; border:1px solid #493354; padding:5px 22px 5px 9px; border-radius:5px; font-family:"Cascadia Mono","Consolas",monospace}
+QComboBox#plannerModel:hover, QComboBox#plannerModel:focus {border-color:#f65abf}
+QComboBox#plannerModel QLineEdit {background:transparent; color:#8befef; font-size:14px; padding:0}
+QComboBox#plannerModel QAbstractItemView::item {padding:6px 9px}

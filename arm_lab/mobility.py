@@ -93,6 +93,35 @@ class _Floor:
                 self.cost[j] = costs[j]
                 heappush(queue, (costs[j], j))
 
+    def near(self, point):
+        """Reach a free parking position facing an object, independent of hand IK."""
+        delta = point - self.start
+        distance = np.linalg.norm(delta)
+        bearings = np.radians(np.arange(0, 360, 5))
+        directions = np.column_stack((np.sin(bearings), -np.cos(bearings)))
+        if distance > 0:
+            directions = np.vstack((delta / distance, directions))
+        for radius in range(540, 1801, 120):
+            if 350 <= distance <= radius:
+                return [self.start]
+            stops = point - radius * directions
+            stops = stops[self.clear(stops)]
+            # Evaluate the actual route lengths on this ring. A closer point on
+            # the far side of a counter may require a much longer drive.
+            best, cost = None, np.inf
+            distances = np.linalg.norm(stops - self.start, axis=1)
+            for i in np.argsort(distances):
+                if distances[i] >= cost:
+                    break
+                path = self.route(stops[i])
+                if path is not None:
+                    length = np.linalg.norm(np.diff([self.start, *path], axis=0), axis=1).sum()
+                    if length < cost:
+                        best, cost = path, length
+            if best is not None:
+                return best
+        raise ValueError("目标周围没有可通行的停车位置")
+
     def route(self, end):
         if self._limit(self.start, end) > 1:
             return [end]
@@ -147,15 +176,37 @@ def _stance_candidates(point, angle):
 
 
 class Mobility:
+    def bench_parking(self):
+        """Reachable drive goals along the four normals of the movable island."""
+        bench = self.world.objects["bench"]
+        if bench.damage or self.world.carried == "bench":
+            return {}
+        low, high = self.scene.bounds[self.scene.groups["bench"]]
+        half = 5 * (np.asarray(high) - low)[[1, 0]]
+        floor = _Floor(self.obstacles, BASE + self.body_axes[:2])
+        goals = {}
+        for side, yaw in (("home", 0), ("far", 180), ("left", -90), ("right", 90)):
+            outward = -_forward(yaw)
+            edge = bench.base[:2] + outward * (half @ abs(outward))
+            candidates = edge + np.arange(RADIUS + 45, 1450, 75)[:, None] * outward
+            for point in candidates[floor.clear(candidates)]:
+                if floor.route(point) is not None:
+                    x, y = (point - BASE).round(2).tolist()
+                    goals[side] = {"x": x, "y": y, "yaw": yaw}
+                    break
+        return goals
+
     def mobility_state(self):
         return {
             "base_center_mm": (BASE + self.body_axes[:2]).round(1).tolist(),
+            "route_mm": self.route_points,
             "forward_xy": _forward(self.body_axes[2]).round(4).tolist(),
         }
 
     def _travel(self, route):
         self.status = "底盘移动"
-        for p in route:
+        self.route_points = np.vstack([BASE + self.body_axes[:2], *route]).round(3).tolist()
+        for self.route_index, p in enumerate(route, start=1):
             x, y = p - BASE
             distance = np.linalg.norm([x, y] - self.body_axes[:2])
             if distance > 0.01:
@@ -175,13 +226,7 @@ class Mobility:
         floor = _Floor(self.obstacles, BASE + self.body_axes[:2])
         route = floor.route(destination)
         if route is None:
-            delta = destination - floor.start
-            fraction = max(
-                0.0, floor._limit(floor.start, destination) - 1 / max(1, np.linalg.norm(delta))
-            )
-            yield from self._travel([floor.start + fraction * delta])
-            a, b = self.body_axes[:2]
-            raise ValueError(f"目标被障碍物挡住，底盘停在偏移 ({a:.0f}, {b:.0f}) mm")
+            raise ValueError("目标点被占用或通道不通，底盘未移动。靠近物体请用“驶向这里”。")
         yield from self._travel(route)
         if abs(heading - yaw) > 1.0e-6:
             self.status = "底盘转向"
@@ -208,7 +253,14 @@ class Mobility:
             raise ValueError("返回中央台的通道被挡住")
         yield from self._dock(path, 0, 300, 0)
 
-    def approach(self, point, force=False):
+    def navigate(self, point):
+        floor = _Floor(self.obstacles, BASE + self.body_axes[:2])
+        route = floor.near(point[:2])
+        dx, dy = point[:2] - route[-1]
+        heading = np.degrees(np.arctan2(dx, -dy))
+        yield from self._dock(route, heading, max(300, self.body_axes[3]), 0)
+
+    def approach(self, point):
         self.approach_angles = {}
         point = np.asarray(point, float)
         center = BASE + self.body_axes[:2]
@@ -219,13 +271,9 @@ class Mobility:
         dz = point[2] - (lift - 531 + 305 * cos(radians(waist)))
         horizontal = np.linalg.norm(delta)
         far = np.hypot(horizontal, max(abs(dz), abs(dz + RETRACT)))
-        if horizontal > 135 and delta @ f > 70 and far <= (395 if force else 478):
+        if horizontal > 135 and delta @ f > 70 and far <= 478:
             return
-        if (
-            not force
-            and 135 < np.linalg.norm(point[:2] - [-18, 234]) < 455
-            and -60 <= point[2] <= 115
-        ):
+        if 135 < np.linalg.norm(point[:2] - [-18, 234]) < 455 and -60 <= point[2] <= 115:
             yield from self.park()
             return
         floor = _Floor(self.obstacles, center)

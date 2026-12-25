@@ -55,6 +55,8 @@ class WetCell(RoomTasks, BodyMotion, FreeMotion, G1):
         for gid in self._geom_item:
             self.m.geom_contype[gid] = 1
             self.m.geom_conaffinity[gid] = 3
+        self.route_points = []
+        self.route_index = 0
         self.reset_body()
         self.reset_motion()
         self.fabric = False
@@ -196,6 +198,8 @@ class WetCell(RoomTasks, BodyMotion, FreeMotion, G1):
     def start(self, plan):
         if self.busy:
             raise ValueError("请先停止当前任务")
+        self.route_points = []
+        self.route_index = 0
         self.busy = True
         self.error = None
         self.world.pushed.clear()

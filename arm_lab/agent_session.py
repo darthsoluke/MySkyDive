@@ -8,19 +8,23 @@ from PIL import Image
 
 
 class Session:
-    def __init__(self, prompt, provider, view, closed):
+    def __init__(self, prompt, provider, view, closed, model=None):
         self.prompt = prompt
         self.provider = provider
+        self.model = model
         self.selected = view.selected
         self.closed = closed
         self.steps = []
         self.start_dex = self.observation(view.cell)["dex"]
+        self.start_body = view.cell.body_state()["body"]
         self.start = time.monotonic()
 
     @staticmethod
     def observation(cell):
         state = cell.state()
         dex = state["dex"]
+        if not dex["mode"]:
+            state["bench_parking"] = cell.bench_parking()
         if dex["mode"] == "puzzle":
             from cube_observer import forecast
 
@@ -68,6 +72,7 @@ class Session:
                 objects.append({k: o[k] for k in ("id", "name", "role")})
         payload = {
             "provider": self.provider,
+            "model": self.model,
             "prompt": self.prompt,
             "selected": self.selected,
             "objects": objects,
@@ -81,6 +86,7 @@ class Session:
             payload["feedback"] = {
                 "step": len(self.steps) + 1,
                 "start_dex": self.start_dex,
+                "start_body": self.start_body,
                 "steps": self.steps,
                 "last_action": self.steps[-1]["action"] if self.steps else None,
             }
@@ -97,6 +103,8 @@ class Session:
             "base": state["base_center_mm"],
             "results": state["results"][run["start_reading"] :],
         }
+        if state["route_mm"]:
+            outcome["route_mm"] = state["route_mm"]
         if state.get("finger_push_mm"):
             outcome["pushed"] = state["finger_push_mm"]
         if current["mode"] == "pen":

@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use skydive_protocol::ReasoningEffort;
 use skydive_providers::{
-    load_codex_auth, load_env_credentials, EnvCredentials, FrameAttachment, ImageFormat,
-    ModelProvider, ModelStreamEvent, ModelTurnInput, OpenAiApiMode, OpenAiCompatProvider,
-    ProviderError, ProviderSpec, ProviderVendor,
+    default_codex_auth_path, load_codex_auth, load_env_credentials, EnvCredentials,
+    FrameAttachment, ImageFormat, ModelProvider, ModelStreamEvent, ModelTurnInput, OpenAiApiMode,
+    OpenAiCompatProvider, ProviderError, ProviderSpec, ProviderVendor,
 };
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -19,7 +19,7 @@ const POLICY: &str = r#"你是 MSD 智元 G1 在封闭物理仿真中的控制�
 mode=next 时是闭环控制。feedback 是本轮已发生的动作、成败与观测，空对象表示开始。每次只发下一个动作，plan 至多一项。检查反馈和实时状态决定还差什么。已经完成、无法继续或需要用户澄清时 plan 必须为空并说明。不要重复刚完成的动作，不要原样重试失败的动作。多步任务只执行尚未完成的部分。当前物体状态优先于历史计划，观察记录不足时不要假定动作成功。
 mode=batch 时可一次返回按顺序执行的多个动作。
 以下为动作字段说明，? 表示可省略，JSON 中参数与 op 同级，例如 {"op":"wait","seconds":0.3}，不得写成函数或嵌套 args。位置、开度与长度用毫米，角度用度，时间用秒。
-· navigate(object) 移动底盘靠近目标。drive(forward?,right?,turn?) 为相对行驶，前进、向右及左转为正。drive(x?,y?,yaw?) 是绝对偏移与朝向，初始前方为 -Y、左方为 +X。两组参数分别使用。
+· navigate(object) 自动规划避障路线并停在目标旁、朝向目标。去已知物体或设备旁请直接用 navigate，不要把物体坐标当作底盘偏移。route_mm 是本次执行的路线点，坐标与 base_center_mm 一致。drive(forward?,right?,turn?) 为相对行驶，前进、向右及左转为正。drive(x?,y?,yaw?) 是相对初始中心 [195,365] 的绝对偏移与朝向，初始前方为 -Y、左方为 +X。两组参数分别使用。state.bench_parking 给出中央实验台四侧已验证可达的 drive 目标，home 为初始侧，far 为对侧，left 和 right 是侧边。去另一侧时根据 feedback.start_body 判断起点，直接使用对侧目标，底盘自动绕行。已经到达目标就停止，不要往回走。
 · pick(object) 自动靠近、必要时拆下、夹起并保持。只说夹起就停在夹持状态。transfer(object,target) 搬到指定目标。place(object,x,y,z?) 放到任意坐标，可选 z 为承托面高度。return(object) 放回起点。throw(object,direction?,speed?) 向外抛出，方向为三维向量，速度为毫米/秒。“扔掉”优先直接 throw 当前夹持物，默认抛向回收箱。drop(object) 原地释放。动作自带抓取，已持有时接续。
 · interact(object,action) 操作设备或道具。action 取 open、close、on、off、push、pull、rotate、fill、empty、break、restore、detach、lift、lower、turn、repair、toggle。砸碎用 break。inspect(object) 在界面查看。
 · weigh(object) 在 B 区接触称重。optical(object) 在 C 区模拟可见光透射率。测量自带送到工位。仅说“做个实验”可对夹持或选中物体做无损称重。读数以 state.results 为准。
@@ -82,6 +82,30 @@ fn credential_hint(p: &ProviderProfile) -> String {
     }
 }
 
+fn vision_models(catalog: &Value) -> Vec<String> {
+    catalog["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            m["visibility"] == "list"
+                && m["input_modalities"]
+                    .as_array()
+                    .is_some_and(|inputs| inputs.iter().any(|t| t == "image"))
+        })
+        .filter_map(|m| m["slug"].as_str())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn account_models() -> Result<Vec<String>> {
+    let cache = default_codex_auth_path()?.with_file_name("models_cache.json");
+    let raw = std::fs::read(cache).context("未读取到本机 Codex 模型目录")?;
+    Ok(vision_models(
+        &serde_json::from_slice(&raw).context("本机 Codex 模型目录格式错误")?,
+    ))
+}
+
 fn providers(cfg: &GuiConfig, env: &EnvCredentials) -> Vec<Value> {
     VENDORS
         .into_iter()
@@ -92,12 +116,30 @@ fn providers(cfg: &GuiConfig, env: &EnvCredentials) -> Vec<Value> {
             } else {
                 !p.api_key.trim().is_empty()
             };
-            json!({"id":v.as_str(),"model":p.model,"ready":ready,"hint":credential_hint(&p)})
+            let mut models = vec![p.model.clone()];
+            if v == ProviderVendor::ChatGpt {
+                if let Ok(catalog) = account_models() {
+                    models.extend(catalog);
+                }
+            } else {
+                models.extend(cfg.profiles.iter().filter(|other| other.vendor == v).map(|other| other.model.clone()));
+            }
+            let mut seen = std::collections::HashSet::new();
+            models.retain(|id| !id.is_empty() && seen.insert(id.clone()));
+            json!({"id":v.as_str(),"model":p.model,"models":models,"ready":ready,"hint":credential_hint(&p)})
         })
         .collect()
 }
 
-fn client(p: ProviderProfile, effort: ReasoningEffort) -> Result<OpenAiCompatProvider> {
+// A single lab worker serializes decisions. Keep its active transport warm
+// while still resolving the current model, credentials and proxy on each turn.
+type LabClient = Option<(ProviderProfile, OpenAiCompatProvider)>;
+
+fn client(
+    cache: &mut LabClient,
+    mut p: ProviderProfile,
+    effort: ReasoningEffort,
+) -> Result<OpenAiCompatProvider> {
     let vendor = p.vendor;
     let (key, account) = if vendor == ProviderVendor::ChatGpt {
         let auth = load_codex_auth().map_err(|_| anyhow::anyhow!(credential_hint(&p)))?;
@@ -106,8 +148,14 @@ fn client(p: ProviderProfile, effort: ReasoningEffort) -> Result<OpenAiCompatPro
         ensure!(!p.api_key.trim().is_empty(), "{}", credential_hint(&p));
         (p.api_key.trim().to_owned(), None)
     };
+    p.api_key.clone_from(&key);
+    if let Some((profile, provider)) = cache {
+        if *profile == p {
+            return Ok(provider.clone().with_simulator_effort(effort));
+        }
+    }
     let mut provider = OpenAiCompatProvider::new_with_proxy(
-        ProviderSpec::new(vendor, p.model),
+        ProviderSpec::new(vendor, p.model.clone()),
         vendor.default_base_url().context("未配置服务地址")?,
         Some(key),
         Some(&p.proxy_url),
@@ -120,12 +168,13 @@ fn client(p: ProviderProfile, effort: ReasoningEffort) -> Result<OpenAiCompatPro
     if vendor == ProviderVendor::OpenAi {
         provider = provider.with_api_mode(OpenAiApiMode::Responses);
     }
+    *cache = Some((p, provider.clone()));
     Ok(provider)
 }
 
 #[derive(Deserialize)]
 struct Request {
-    provider: String,
+    model: Option<String>,
     prompt: String,
     selected: Option<String>,
     objects: Vec<Value>,
@@ -462,7 +511,18 @@ fn model_error(e: ProviderError) -> anyhow::Error {
         ProviderError::Server { status, .. } => {
             anyhow::anyhow!("模型服务返回 HTTP {status}，请检查模型和账户权限")
         }
-        _ => anyhow::anyhow!("未获得完整模型响应，请检查服务和网络连接"),
+        ProviderError::Connect(kind) => anyhow::anyhow!("{kind}，已尝试连接 3 次"),
+        ProviderError::Http(reason) if reason.starts_with("request failed:") => {
+            anyhow::anyhow!("请求发送后未收到响应，未重复发送")
+        }
+        ProviderError::Http(reason) if reason.starts_with("expected a streaming") => {
+            anyhow::anyhow!("模型入口没有返回事件流，请检查服务地址和代理")
+        }
+        ProviderError::Http(reason) if reason.starts_with("SSE stream read") => {
+            anyhow::anyhow!("接收模型回复时连接中断")
+        }
+        ProviderError::Serde(_) => anyhow::anyhow!("模型服务返回的事件无法解析"),
+        _ => anyhow::anyhow!("模型未完成请求，请检查当前模型和推理设置"),
     }
 }
 
@@ -492,37 +552,61 @@ async fn decide(provider: &dyn ModelProvider, req: Request) -> Result<Plan> {
     bail!("模型响应中断")
 }
 
-async fn handle(id: u64, value: Value) -> Result<Value> {
+async fn handle(id: u64, value: Value, cache: &mut LabClient) -> Result<Value> {
     let (cfg, _) = GuiConfig::load_or_default().context("无法读取 MSD 本机设置")?;
     let env = load_env_credentials();
     if value["op"] == "providers" {
         return Ok(json!({"id":id,"providers":providers(&cfg,&env)}));
     }
-    let req: Request = serde_json::from_value(value).context("仿真请求缺少场景或指令")?;
+
     let vendor = VENDORS
         .into_iter()
-        .find(|v| v.as_str() == req.provider)
+        .find(|v| value["provider"] == v.as_str())
         .context("不支持的模型服务")?;
-    let provider = client(
-        profile(&cfg, &env, vendor),
-        req.reasoning(cfg.reasoning_effort),
-    )?;
+    let mut selected = profile(&cfg, &env, vendor);
+    if value["op"] == "models" {
+        let models = if vendor == ProviderVendor::ChatGpt {
+            account_models()?
+        } else {
+            let api = client(cache, selected, cfg.reasoning_effort)?;
+            tokio::time::timeout(Duration::from_secs(12), api.model_ids())
+                .await
+                .context("读取模型列表超时")?
+                .map_err(model_error)?
+        };
+        ensure!(!models.is_empty(), "服务没有返回可选模型");
+        return Ok(json!({"id":id, "models":models}));
+    }
+    let req: Request = serde_json::from_value(value).context("仿真请求缺少场景或指令")?;
+    if let Some(model) = req.model.as_deref() {
+        let model = model.trim();
+        ensure!(
+            !model.is_empty() && model.len() <= 200 && !model.chars().any(char::is_whitespace),
+            "请指定有效的模型 ID"
+        );
+        selected.model = model.to_owned();
+    }
+    let model = selected.model.clone();
+    let provider = client(cache, selected, req.reasoning(cfg.reasoning_effort))?;
     let start = Instant::now();
     let plan = tokio::time::timeout(Duration::from_secs(30), decide(&provider, req))
         .await
         .context("模型等待超时")??;
-    Ok(json!({"id":id,"plan":plan.plan,"message":plan.message,"ms":start.elapsed().as_millis()}))
+    Ok(
+        json!({"id":id,"model":model,"plan":plan.plan,"message":plan.message,"ms":start.elapsed().as_millis()}),
+    )
 }
 
 pub async fn serve() -> Result<()> {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut out = tokio::io::stdout();
+    let mut cache = None;
     while let Some(line) = lines.next_line().await? {
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(input) => {
                 let id = input["id"].as_u64().context("请求缺少 id");
                 match id {
-                    Ok(id) => handle(id, input)
+                    Ok(id) => handle(id, input, &mut cache)
                         .await
                         .unwrap_or_else(|e| json!({"id":id,"error":e.to_string()})),
                     Err(e) => json!({"id":null,"error":e.to_string()}),
@@ -539,6 +623,16 @@ pub async fn serve() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_catalog_only_lists_visible_vision_models() {
+        let catalog = json!({"models":[
+            {"slug":"visual","visibility":"list","input_modalities":["text","image"]},
+            {"slug":"internal","visibility":"hide","input_modalities":["image"]},
+            {"slug":"chat","visibility":"list","input_modalities":["text"]}
+        ]});
+        assert_eq!(vision_models(&catalog), ["visual"]);
+    }
 
     #[test]
     fn feedback_rounds_use_observations_and_one_physical_step() {

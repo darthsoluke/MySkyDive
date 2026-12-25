@@ -3,7 +3,7 @@
 import mujoco as mj
 import numpy as np
 from free_motion import _smooth
-from g1 import LINKS, MIRROR, ORIGIN, WORLD, arm_pose, gripper, joint_angles, ry, rz
+from g1 import LINKS, ORIGIN, WORLD, joint_angles, ry, rz
 from plant import CLOSED, OPEN
 from sharpa_control import WaveControl
 
@@ -126,12 +126,14 @@ class BodyMotion(WaveControl):
             neck + yaw @ (LINKS["head_link2"] - LINKS["head_link1"]),
             yaw @ ry(np.radians(self.body_axes[6])),
         )
-        poses.update(arm_pose(self.d, False))
-        for i in range(1, 8):
-            body = self.d.body(f"aux_r{i}")
-            p = ORIGIN + WORLD @ body.xpos
-            r = WORLD @ body.xmat.reshape(3, 3)
-            poses["arm_l_" + (f"link{i}" if i < 7 else "end_link")] = (p, r)
-        for name, pt, rotation in gripper(p, r @ MIRROR, self.d.qpos[37:39][::-1]):
-            poses["gripper_l_" + name] = (pt, rotation @ MIRROR)
+        # Wave palms and phalanges use their own measured transforms. The legacy
+        # linkage slots are unused mesh indices, not joints of either Wave hand.
+        for side, prefix in (("l", "aux_"), ("r", "")):
+            for i in range(1, 8):
+                body = self.d.body(f"{prefix}r{i}")
+                name = f"link{i}" if i < 7 else "end_link"
+                poses[f"arm_{side}_{name}"] = (
+                    ORIGIN + WORLD @ body.xpos,
+                    WORLD @ body.xmat.reshape(3, 3),
+                )
         return poses

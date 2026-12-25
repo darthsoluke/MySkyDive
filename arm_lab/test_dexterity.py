@@ -1,5 +1,6 @@
 """Headless checks for feedback, dexterous dynamics and contact-driven actions."""
 
+import itertools
 import json
 import sys
 import time
@@ -57,6 +58,40 @@ class Dexterity(unittest.TestCase):
             np.testing.assert_allclose(delta[:, 0], [0.025, -0.025], atol=0.002)
             np.testing.assert_allclose(delta[:, 14], [0.066, -0.066], atol=0.005)
             robot.estop()
+
+    def test_navigation_around_bench(self):
+        from mobility import BASE, _Floor
+
+        cell = self.cell
+        floor = _Floor(cell.obstacles, BASE)
+        self.execute({"op": "navigate", "object": "bin"})
+        path = np.asarray(cell.route_points)
+        self.assertGreater(len(path), 2)
+        self.assertLessEqual(floor._limit(BASE, path[-1]), 1)
+        for start, end in itertools.pairwise(path):
+            self.assertGreater(floor._limit(start, end), 1)
+        np.testing.assert_allclose(cell.body_axes[:2] + BASE, path[-1], atol=0.001)
+        self.assertEqual(cell.body_axes[4], 0)
+        self.execute({"op": "home"})
+        np.testing.assert_allclose(cell.body_axes[:3], 0, atol=0.001)
+        cell.start([{"op": "drive", "x": 0, "y": -600}])
+        self.assertFalse(cell.busy)
+        self.assertIsNotNone(cell.error)
+        np.testing.assert_allclose(cell.body_axes[:2], 0, atol=0.001)
+
+    def test_carry_to_other_side_after_partial_drive(self):
+        self.execute({"op": "pick", "object": "bottle"}, {"op": "drive", "x": 950, "y": 150})
+        parking = Session.observation(self.cell)["bench_parking"]
+        self.execute({"op": "drive", **parking["far"]})
+        self.assertEqual(self.cell.held, "bottle")
+        self.assertLess(self.cell.body_axes[1], -1400)
+        self.assertEqual(self.cell.body_axes[2], 180)
+
+    def test_wave_pose_is_independent_of_removed_linkage(self):
+        cell = self.cell
+        before = cell.transforms()
+        cell.d.qpos[[7, 8, 37, 38]] = 0.07
+        np.testing.assert_array_equal(cell.transforms(), before)
 
     def test_joint_mapping(self):
         c = self.cell

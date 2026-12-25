@@ -26,6 +26,7 @@ pub enum OpenAiApiMode {
 
 /// Streaming HTTP SSE adapter supporting OpenAI, DeepSeek,
 /// OpenRouter, Ollama, LM Studio, vLLM, ChatGPT OAuth, and generic OpenAI-compatible servers.
+#[derive(Clone)]
 pub struct OpenAiCompatProvider {
     spec: ProviderSpec,
     base_url: String,
@@ -93,6 +94,53 @@ impl OpenAiCompatProvider {
             OpenAiApiMode::ChatCompletions => format!("{}/chat/completions", self.base_url),
             OpenAiApiMode::Responses => format!("{}/responses", self.base_url),
         }
+    }
+
+    /// First-party API catalogs use the same credential and proxy as inference.
+    pub async fn model_ids(&self) -> Result<Vec<String>, ProviderError> {
+        if !matches!(
+            self.spec.vendor,
+            ProviderVendor::OpenAi | ProviderVendor::Gemini | ProviderVendor::DeepSeek
+        ) {
+            return Err(ProviderError::Unsupported("No API model catalog".into()));
+        }
+        let key = self
+            .api_key
+            .as_deref()
+            .ok_or_else(|| ProviderError::Auth("Missing API key".into()))?;
+        let response = self
+            .client
+            .get(format!("{}/models", self.base_url))
+            .bearer_auth(key)
+            .send()
+            .await
+            .map_err(|e| ProviderError::Http(format!("request failed: {}", e.without_url())))?;
+        if !response.status().is_success() {
+            return Err(ProviderError::Server {
+                status: response.status().as_u16(),
+                body: String::new(),
+            });
+        }
+        let catalog: Value = response
+            .json()
+            .await
+            .map_err(|_| ProviderError::Http("Invalid model catalog".into()))?;
+        let mut ids: Vec<_> = catalog["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["id"].as_str())
+            .map(|id| {
+                if self.spec.vendor == ProviderVendor::Gemini {
+                    id.trim_start_matches("models/").to_owned()
+                } else {
+                    id.to_owned()
+                }
+            })
+            .collect();
+        ids.sort();
+        ids.dedup();
+        Ok(ids)
     }
 
     pub fn with_simulator_prompt(mut self, prompt: &'static str) -> Self {
@@ -179,10 +227,58 @@ impl ModelProvider for OpenAiCompatProvider {
         }
 
         let started = Instant::now();
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| ProviderError::Http(format!("request failed: {}", e.without_url())))?;
+        let request = req
+            .build()
+            .map_err(|e| ProviderError::Http(e.without_url().to_string()))?;
+        let mut retries = 0;
+        let resp = loop {
+            // Only reconnect during connection establishment. Once HTTP delivery
+            // is possible, never repeat the POST or any part of its response.
+            let attempt = request
+                .try_clone()
+                .ok_or_else(|| ProviderError::InvalidState("expected buffered JSON".into()))?;
+            match self.client.execute(attempt).await {
+                Ok(response) => break response,
+                Err(e) if self.simulator_prompt.is_some() && e.is_connect() && retries < 2 => {
+                    retries += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(200 * retries)).await;
+                }
+                Err(e) if e.is_connect() && self.simulator_prompt.is_some() => {
+                    let mut cause = std::error::Error::source(&e);
+                    let mut kind = if e.is_timeout() {
+                        "连接超时"
+                    } else {
+                        "连接建立失败"
+                    };
+                    while let Some(err) = cause {
+                        let message = err.to_string().to_ascii_lowercase();
+                        if message.contains("certificate") {
+                            kind = "证书验证失败";
+                            break;
+                        }
+                        if message.contains("dns") {
+                            kind = "域名解析失败";
+                            break;
+                        }
+                        if message.contains("tunnel") || message.contains("proxy") {
+                            kind = "代理隧道未建立";
+                            break;
+                        }
+                        if message.contains("eof") || message.contains("reset") {
+                            kind = "握手时连接断开";
+                        }
+                        cause = err.source();
+                    }
+                    return Err(ProviderError::Connect(kind));
+                }
+                Err(e) => {
+                    return Err(ProviderError::Http(format!(
+                        "request failed: {}",
+                        e.without_url()
+                    )))
+                }
+            }
+        };
 
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
@@ -210,6 +306,7 @@ impl ModelProvider for OpenAiCompatProvider {
             ));
         }
         let (tx, rx) = mpsc::channel(128);
+        let reuse = self.simulator_prompt.is_some();
         let mut byte_stream = resp.bytes_stream();
 
         tokio::spawn(async move {
@@ -274,6 +371,14 @@ impl ModelProvider for OpenAiCompatProvider {
                 Err(e) => {
                     let _ = tx.send(Err(e)).await;
                 }
+            }
+            // Finish consuming the HTTP body after the SSE completion event
+            // so HTTP/1.1 can return the socket to the pool without delaying Qt.
+            if reuse && bridge.finished {
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                    while let Some(Ok(_)) = byte_stream.next().await {}
+                })
+                .await;
             }
         });
 

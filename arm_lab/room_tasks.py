@@ -121,13 +121,7 @@ class RoomTasks(Mobility):
         if key not in world.objects:
             raise ValueError("找不到目标物体")
         if op == "navigate":
-            point = self.room_target(key)
-            # Navigate to an operating position in front of large fixed equipment.
-            if key not in self.scene.props and self.scene.groups[key] in self.scene.bounds:
-                point[2] = np.clip(point[2], -100, 220)
-                point[0] = np.clip(point[0], -2570, 2980)
-                point[1] = np.clip(point[1], -3450, 2610)
-            yield from self.approach(point, force=True)
+            yield from self.navigate(self.room_target(key))
             return
         if op == "interact":
             action = step["action"]
