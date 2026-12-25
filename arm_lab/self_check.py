@@ -44,6 +44,12 @@ def check(window, bin_dir):
         camera.latest.publish(cv2.cvtColor(sample, cv2.COLOR_BGR2RGB))
         state = JointState(1, monotonic_ns(), np.zeros((2, 29)), np.zeros((2, 29)))
         assert camera.pair(state) is not None
+    from control_fast import ABI
+
+    control = window.cell.control_info()
+    print("Process C", control, flush=True)
+    if getattr(sys, "frozen", False) or control["backend"] == "native":
+        assert control["backend"] == "native" and control["abi"] == ABI and control["path"]
     worker = window.cell.process
     assert worker.poll() is None
     window.show()

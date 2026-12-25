@@ -138,6 +138,7 @@ class SensorClient:
                     p["visual"],
                     p["robot"]["measuring"],
                     p["tray_revision"],
+                    p["physical_scene"],
                 )
                 delay, self.delay = self.delay, 0.0
                 self.conn.send((data, delay))

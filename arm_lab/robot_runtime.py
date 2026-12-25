@@ -40,6 +40,9 @@ class Output:
             self.cv.notify_all()
 
     def send(self):
+        # Delta against the last *sent* frame, after latest-value coalescing.
+        # WetCell shares unchanged catalog rows and copies every live row.
+        previous = []
         try:
             while not self.done.is_set():
                 with self.cv:
@@ -50,6 +53,11 @@ class Output:
                     self.packet = None
                     self.events = []
                     self.replies = []
+                packet = msg[0]
+                rows = packet["objects"]
+                if len(rows) == len(previous):
+                    packet["objects"] = [None if a is b else a for a, b in zip(rows, previous)]
+                previous = rows
                 self.pipe.send(msg)
         except (OSError, EOFError):
             self.done.set()
@@ -69,6 +77,8 @@ def receive(pipe, queue, done):
 
 
 def command(c, op, arg):
+    if op == "control_info":
+        return c.fast.info if c.fast else {"backend": "python", "abi": None, "path": None}
     if op == "live_stop":
         received = c.seq
         c.steer(c.skills.envelope({"op": "stop"}))
@@ -196,35 +206,7 @@ def main():
         gc.collect()
         gc.freeze()
         c = WetCell()
-        # Prioritize the control thread over frame serialization and vision.
-        if os.name == "nt":
-            import ctypes
-
-            kernel = ctypes.windll.kernel32
-            thread = ctypes.c_void_p(kernel.GetCurrentThread())
-            kernel.SetThreadPriority(thread, 2)
-            # On hybrid CPUs select the highest efficiency class (performance
-            # cores). Leave the rest of the application under normal scheduling.
-            import struct
-
-            size = ctypes.c_ulong()
-            kernel.GetSystemCpuSetInformation(None, 0, ctypes.byref(size), None, 0)
-            buf = ctypes.create_string_buffer(size.value)
-            if kernel.GetSystemCpuSetInformation(buf, size, ctypes.byref(size), None, 0):
-                classes = {}
-                offset = 0
-                while offset < size.value:
-                    length, kind, cpu, eff, flags, rank = struct.unpack_from(
-                        "<III6xBBB", buf, offset
-                    )
-                    if kind == 0 and not flags & 2:
-                        classes.setdefault((eff, rank), []).append(cpu)
-                    offset += length
-                if len(classes) > 1:
-                    ids = classes[max(classes)]
-                    kernel.SetThreadSelectedCpuSets(
-                        thread, (ctypes.c_ulong * len(ids))(*ids), len(ids)
-                    )
+        # Use the OS scheduler without overriding priority or CPU affinity.
         c.worker = MotionWorker()
         try:
             run(c, normal, urgent, out, done)
@@ -232,6 +214,7 @@ def main():
             out.stop()
             c.stop()
             c.worker.close()
+            c.close()
 
 
 if __name__ == "__main__":

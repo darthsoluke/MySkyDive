@@ -2,7 +2,8 @@
 
 import numpy as np
 from lab_world import LabWorld
-from mobility import Mobility, default_obstacles
+from mobility import Mobility, NavigationFootprint, default_obstacles
+from physical_world import STATION
 from plant import OPEN
 from scene import Scene
 
@@ -56,11 +57,12 @@ class RoomTasks(Mobility):
                 dx, dy = (obj.base - obj.home)[:2]
                 box = np.array(box) + [dx, dy, dx, dy]
             current.append(box)
+        current.extend(NavigationFootprint(*box) for box in self.mechanisms.footprints())
         self.obstacles = current
         self.scene_revision = getattr(self, "scene_revision", 0) + 1
 
     def room_target(self, key):
-        if key in self.bodies:
+        if key in self.physical.entities:
             return self.position(key)
         if key.startswith("g1"):
             return self.tcp
@@ -71,6 +73,7 @@ class RoomTasks(Mobility):
         return self.world.target(key)
 
     def room_pick(self, key):
+        self.world.require_virtual(key)
         world = self.world
         if world.carried == key:
             return
@@ -124,6 +127,8 @@ class RoomTasks(Mobility):
         if op == "navigate":
             yield from self.navigate(self.room_target(key))
             return
+        if key in STATION or key == "tracking_tray":
+            world.require_virtual(key)
         if op == "interact":
             action = step["action"]
             if action == "break" and key == self.held:
@@ -147,6 +152,13 @@ class RoomTasks(Mobility):
             if key in self.bodies and action == "break":
                 self.m.geom_contype[self.m.geom_bodyid == self.bodies[key].id] = 0
                 self.m.geom_conaffinity[self.m.geom_bodyid == self.bodies[key].id] = 0
+            if key in self.bodies:
+                if action not in ("break", "repair", "restore"):
+                    raise ValueError("该刚体操作需要真实接触")
+                world.objects[key].damage = float(action == "break")
+                world.changed.add(key)
+                self.update_obstacles()
+                return
             try:
                 yield from world.animate(self, key, action)
             finally:

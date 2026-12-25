@@ -16,6 +16,22 @@ class BodyMotion(WaveControl):
         self.body_axes = np.array([0, 0, 0, 300, 0, 0, 22], float)
         roots = [self.m.body(name).id for name in ("mount", "aux_mount")]
         self._on_mount = np.isin(self.m.body_rootid[self.m.geom_bodyid], roots).astype(np.int8)
+        self._mount_angles = None
+        self._contact_offsets = np.arange(6)
+        self._local_twist = np.empty((32, 6))
+        self._twist = np.empty(6)
+        self._dq = np.empty(4)
+        from control_fast import MotionBias
+
+        self._bias = MotionBias(self) if self.fast else None
+        self._link_names = tuple(
+            f"arm_{side}_" + (f"link{i}" if i < 7 else "end_link")
+            for side in ("l", "r")
+            for i in range(1, 8)
+        )
+        self._arm_links = np.array(
+            [self.m.body(f"{prefix}r{i}").id for prefix in ("aux_", "") for i in range(1, 8)]
+        )
         self.mount()
         arm = self.jmap.side("left").arm
         self.d.qpos[arm.qpos] = self.d.ctrl[arm.ctrl] = joint_angles(np.array([-178, -34, 154]))
@@ -32,20 +48,25 @@ class BodyMotion(WaveControl):
 
     def mount(self):
         x, y, yaw, lift, waist, _, _ = self.body_axes
-        self.chassis = rz(np.radians(yaw))
+        angles = (yaw, lift, waist)
+        if self._mount_angles != angles:
+            self.chassis = rz(np.radians(yaw))
+            self.rise = np.array([0, 0, lift / 1000])
+            self.torso = self.chassis @ ry(np.radians(waist))
+            pivot = LINKS["body_link2"]
+            self._hip_offset = self.chassis @ (pivot + self.rise)
+            self._pivot_shift = self.torso @ (ORIGIN - pivot - [0, 0, 0.3])
+            self.shoulder_rotation = WORLD.T @ self.torso @ WORLD
+            self._mount_quat = np.empty(4)
+            mj.mju_mat2Quat(self._mount_quat, self.shoulder_rotation.ravel())
+            self._mount_angles = angles
         self.offset = WORLD @ np.array([x, y, 0]) * 0.001
-        self.rise = np.array([0, 0, lift / 1000])
-        self.torso = self.chassis @ ry(np.radians(waist))
-        pivot = LINKS["body_link2"]
-        self.hip = self.offset + self.chassis @ (pivot + self.rise)
-        self.shoulder_rotation = WORLD.T @ self.torso @ WORLD
-        self.shift = WORLD.T @ (self.hip + self.torso @ (ORIGIN - pivot - [0, 0, 0.3]) - ORIGIN)
-        quat = np.empty(4)
-        mj.mju_mat2Quat(quat, self.shoulder_rotation.flatten())
+        self.hip = self.offset + self._hip_offset
+        self.shift = WORLD.T @ (self.hip + self._pivot_shift - ORIGIN)
         for name in ("mount", "aux_mount"):
             slot = self.jmap.mocap(name)
             self.d.mocap_pos[slot] = self.shift
-            self.d.mocap_quat[slot] = quat
+            self.d.mocap_quat[slot] = self._mount_quat
 
     def local_point(self, p):
         return self.shoulder_rotation.T @ (np.asarray(p) - self.shift * 1000)
@@ -55,11 +76,19 @@ class BodyMotion(WaveControl):
         m, d = self.m, self.d
         mj.mj_step1(m, d)
         dt = m.opt.timestep
-        rotation = self.shoulder_rotation @ previous_rotation.T
-        quat = np.empty(4)
-        twist = np.empty(6)
-        mj.mju_mat2Quat(quat, rotation.ravel())
-        mj.mju_quat2Vel(twist[3:], quat, dt)
+        translating = bool(self.skills.channels) and previous_rotation is self.shoulder_rotation
+        twist = self._twist
+        if translating:
+            twist[:3] = (self.shift - previous_shift) / dt
+            twist[3:] = 0.0
+        else:
+            rotation = self.shoulder_rotation @ previous_rotation.T
+            mj.mju_mat2Quat(self._dq, rotation.ravel())
+            mj.mju_quat2Vel(twist[3:], self._dq, dt)
+        if self._bias:
+            self._bias.apply(self, previous_shift, None if translating else rotation)
+            mj.mj_step2(m, d)
+            return
         if self.skills.channels:
             # Batch the contact Jacobian bias for a moving base. One constraint
             # row per axis for the elliptic cone, including torsional contacts.
@@ -68,18 +97,25 @@ class BodyMotion(WaveControl):
             signs = on[:, 1] - on[:, 0]
             ix = np.flatnonzero((signs != 0) & (contacts.efc_address >= 0))
             if ix.size:
-                p = contacts.pos[ix]
-                velocity = (self.shift + (p - previous_shift) @ rotation.T - p) / dt
                 frames = contacts.frame[ix].reshape(-1, 3, 3)
-                local = np.empty((ix.size, 6))
-                local[:, :3] = np.einsum("ijk,ik->ij", frames, velocity)
-                local[:, 3:] = frames @ twist[3:]
+                if ix.size > len(self._local_twist):
+                    self._local_twist = np.empty((2 * ix.size, 6))
+                local = self._local_twist[: ix.size]
+                if translating:
+                    local[:, :3] = frames @ twist[:3]
+                    local[:, 3:] = 0
+                else:
+                    p = contacts.pos[ix]
+                    velocity = (self.shift + (p - previous_shift) @ rotation.T - p) / dt
+                    local[:, :3] = np.einsum("ijk,ik->ij", frames, velocity)
+                    local[:, 3:] = frames @ twist[3:]
                 local *= signs[ix, None]
-                offsets = np.arange(6)
+                offsets = self._contact_offsets
                 mask = offsets < contacts.dim[ix, None]
                 rows = (contacts.efc_address[ix, None] + offsets)[mask]
-                d.efc_vel[rows] += local[mask]
-                d.efc_aref[rows] -= d.efc_KBIP[rows, 1] * local[mask]
+                bias = local[mask]
+                d.efc_vel[rows] += bias
+                d.efc_aref[rows] -= d.efc_KBIP[rows, 1] * bias
             mj.mj_step2(m, d)
             return
         for c in d.contact:
@@ -165,12 +201,7 @@ class BodyMotion(WaveControl):
         )
         # Wave palms and phalanges use their own measured transforms. The legacy
         # linkage slots are unused mesh indices, not joints of either Wave hand.
-        for side, prefix in (("l", "aux_"), ("r", "")):
-            for i in range(1, 8):
-                body = self.d.body(f"{prefix}r{i}")
-                name = f"link{i}" if i < 7 else "end_link"
-                poses[f"arm_{side}_{name}"] = (
-                    ORIGIN + WORLD @ body.xpos,
-                    WORLD @ body.xmat.reshape(3, 3),
-                )
+        pos = ORIGIN + self.d.xpos[self._arm_links] @ WORLD.T
+        rot = WORLD @ self.d.xmat[self._arm_links].reshape(-1, 3, 3)
+        poses.update(zip(self._link_names, zip(pos, rot)))
         return poses

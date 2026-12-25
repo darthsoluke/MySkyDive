@@ -2,12 +2,22 @@
 
 from heapq import heappop, heappush
 from math import cos, radians, sin, sqrt
+from typing import NamedTuple
 
 import numpy as np
 
 BASE = np.array([195.0, 365.0])
 RADIUS = 350.0  # 346.9 mm maximum radius of the G1 base, including its bumpers
 RETRACT = 120.0
+
+
+class NavigationFootprint(NamedTuple):
+    """Floor-only AABB in mm. Its 3D shape is already present in MuJoCo."""
+
+    xmin: float
+    ymin: float
+    xmax: float
+    ymax: float
 
 
 def default_obstacles():
@@ -23,7 +33,7 @@ def default_obstacles():
         footprint(-300, 350, 435, 360),
         footprint(-300, -324, -210, 324),  # wall counter
         footprint(-167, -350, 253, -274.5),
-        footprint(-167, 274.5, 253, 350),
+        NavigationFootprint(*footprint(-167, 274.5, 253, 350)),  # dry bench
         footprint(-108, 55, -51, 136),  # cart
         footprint(26.5, -262.5, 89.5, -199.5),  # stool
         footprint(336, -316, 435, -190),  # cabinets

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/skydive-control-fast",
     "crates/skydive-protocol",
     "crates/skydive-media",
     "crates/skydive-transport",

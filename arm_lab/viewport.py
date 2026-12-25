@@ -192,6 +192,7 @@ class Viewport(QWidget):
             dt,
             self.cell.measuring,
             frame.garment,
+            physical_scene=frame.physical_scene,
         )
         self.hud.cache.clear()
         self.hud.set_hover(self.hit(self.pointer) if self.drag is None and not self.keys else None)

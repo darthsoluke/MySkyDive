@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from threading import Condition
 
 import numpy as np
+from physical_render import PhysicalSceneSnapshot
 from sensor_camera import SensorCamera
 
 
@@ -19,6 +20,7 @@ class RenderInput:
     visual: dict
     measuring: str | None
     revision: int
+    physical_scene: PhysicalSceneSnapshot
 
     @classmethod
     def from_snapshot(cls, s):
@@ -32,6 +34,7 @@ class RenderInput:
             dict(s.visual),
             s.robot["measuring"],
             s.tray_revision,
+            s.physical_scene,
         )
 
 

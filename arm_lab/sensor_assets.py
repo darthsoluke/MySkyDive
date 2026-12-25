@@ -67,7 +67,7 @@ class SensorAssets(RenderScene):
             lo, hi = xyz.min(axis=0), xyz.max(axis=0)
             self.mid[self.cloth] = (lo + hi) / 2
             self.half[self.cloth] = (hi - lo) / 2
-        m = self.transforms(s.poses, 1 / 60, s.measuring)
+        m = self.transforms(s.poses, 1 / 60, s.measuring, s.physical_scene)
         self.previous = s.poses
         self.instances[:, :12] = m.reshape(-1, 12)
         self.centres = np.einsum("nij,nj->ni", m[:, :, :3], self.mid) + m[:, :, 3]

@@ -1,0 +1,140 @@
+<mujoco>
+  <worldbody>
+    <body name="marker" pos="-2.724 -0.065 -0.1475">
+      <freejoint name="marker_free" />
+      <geom name="marker_grip" type="box" pos="0 0 0" size="0.011 0.068 0.011" mass="0.024" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+    <body name="vial_0" pos="-2.68 -0.61 0.1615">
+      <freejoint name="vial_0_free" />
+      <geom name="vial_0" type="cylinder" pos="0 0 0" size="0.02 0.034" mass="0.062" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="vial_0_top" type="cylinder" pos="0 0 0.039" size="0.018 0.005" mass="0.006" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+    <body name="vial_1" pos="-2.79 -0.61 0.1615">
+      <freejoint name="vial_1_free" />
+      <geom name="vial_1" type="cylinder" pos="0 0 0" size="0.02 0.034" mass="0.062" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="vial_1_top" type="cylinder" pos="0 0 0.039" size="0.018 0.005" mass="0.006" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+    <body name="vial_2" pos="-2.9 -0.61 0.1615">
+      <freejoint name="vial_2_free" />
+      <geom name="vial_2" type="cylinder" pos="0 0 0" size="0.02 0.034" mass="0.062" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="vial_2_top" type="cylinder" pos="0 0 0.039" size="0.018 0.005" mass="0.006" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+    <body name="vial_3" pos="-3.01 -0.61 0.1615">
+      <freejoint name="vial_3_free" />
+      <geom name="vial_3" type="cylinder" pos="0 0 0" size="0.02 0.034" mass="0.062" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="vial_3_top" type="cylinder" pos="0 0 0.039" size="0.018 0.005" mass="0.006" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+    <body name="vial_4" pos="-2.68 -0.48 0.1615">
+      <freejoint name="vial_4_free" />
+      <geom name="vial_4" type="cylinder" pos="0 0 0" size="0.02 0.034" mass="0.062" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="vial_4_top" type="cylinder" pos="0 0 0.039" size="0.018 0.005" mass="0.006" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+    <body name="vial_5" pos="-2.79 -0.48 0.1615">
+      <freejoint name="vial_5_free" />
+      <geom name="vial_5" type="cylinder" pos="0 0 0" size="0.02 0.034" mass="0.062" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="vial_5_top" type="cylinder" pos="0 0 0.039" size="0.018 0.005" mass="0.006" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+    <body name="cup_6" pos="-2.9 -0.48 0.1305">
+      <freejoint name="cup_6_free" />
+      <geom name="cup_6" type="cylinder" pos="0 0 0" size="0.033 0.003" mass="0.028" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="cup_6_wall0" type="box" pos="0.031 0 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 0" />
+      <geom name="cup_6_wall1" type="box" pos="0.02684679 0.0155 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 0.5235988" />
+      <geom name="cup_6_wall2" type="box" pos="0.0155 0.02684679 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 1.047198" />
+      <geom name="cup_6_wall3" type="box" pos="1.898203e-18 0.031 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 1.570796" />
+      <geom name="cup_6_wall4" type="box" pos="-0.0155 0.02684679 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 2.094395" />
+      <geom name="cup_6_wall5" type="box" pos="-0.02684679 0.0155 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 2.617994" />
+      <geom name="cup_6_wall6" type="box" pos="-0.031 3.796405e-18 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 3.141593" />
+      <geom name="cup_6_wall7" type="box" pos="-0.02684679 -0.0155 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 3.665191" />
+      <geom name="cup_6_wall8" type="box" pos="-0.0155 -0.02684679 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 4.18879" />
+      <geom name="cup_6_wall9" type="box" pos="-5.694608e-18 -0.031 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 4.712389" />
+      <geom name="cup_6_wall10" type="box" pos="0.0155 -0.02684679 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 5.235988" />
+      <geom name="cup_6_wall11" type="box" pos="0.02684679 -0.0155 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 5.759587" />
+    </body>
+    <body name="cup_7" pos="-3.01 -0.48 0.1305">
+      <freejoint name="cup_7_free" />
+      <geom name="cup_7" type="cylinder" pos="0 0 0" size="0.033 0.003" mass="0.028" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="cup_7_wall0" type="box" pos="0.031 0 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 0" />
+      <geom name="cup_7_wall1" type="box" pos="0.02684679 0.0155 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 0.5235988" />
+      <geom name="cup_7_wall2" type="box" pos="0.0155 0.02684679 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 1.047198" />
+      <geom name="cup_7_wall3" type="box" pos="1.898203e-18 0.031 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 1.570796" />
+      <geom name="cup_7_wall4" type="box" pos="-0.0155 0.02684679 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 2.094395" />
+      <geom name="cup_7_wall5" type="box" pos="-0.02684679 0.0155 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 2.617994" />
+      <geom name="cup_7_wall6" type="box" pos="-0.031 3.796405e-18 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 3.141593" />
+      <geom name="cup_7_wall7" type="box" pos="-0.02684679 -0.0155 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 3.665191" />
+      <geom name="cup_7_wall8" type="box" pos="-0.0155 -0.02684679 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 4.18879" />
+      <geom name="cup_7_wall9" type="box" pos="-5.694608e-18 -0.031 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 4.712389" />
+      <geom name="cup_7_wall10" type="box" pos="0.0155 -0.02684679 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 5.235988" />
+      <geom name="cup_7_wall11" type="box" pos="0.02684679 -0.0155 0.033" size="0.002 0.008745 0.031" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 5.759587" />
+    </body>
+    <body name="cylinder_8" pos="-2.68 -0.35 0.1305">
+      <freejoint name="cylinder_8_free" />
+      <geom name="cylinder_8" type="cylinder" pos="0 0 0" size="0.022 0.003" mass="0.028" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="cylinder_8_wall0" type="box" pos="0.02 0 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 0" />
+      <geom name="cylinder_8_wall1" type="box" pos="0.01732051 0.01 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 0.5235988" />
+      <geom name="cylinder_8_wall2" type="box" pos="0.01 0.01732051 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 1.047198" />
+      <geom name="cylinder_8_wall3" type="box" pos="1.224647e-18 0.02 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 1.570796" />
+      <geom name="cylinder_8_wall4" type="box" pos="-0.01 0.01732051 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 2.094395" />
+      <geom name="cylinder_8_wall5" type="box" pos="-0.01732051 0.01 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 2.617994" />
+      <geom name="cylinder_8_wall6" type="box" pos="-0.02 2.449294e-18 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 3.141593" />
+      <geom name="cylinder_8_wall7" type="box" pos="-0.01732051 -0.01 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 3.665191" />
+      <geom name="cylinder_8_wall8" type="box" pos="-0.01 -0.01732051 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 4.18879" />
+      <geom name="cylinder_8_wall9" type="box" pos="-3.67394e-18 -0.02 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 4.712389" />
+      <geom name="cylinder_8_wall10" type="box" pos="0.01 -0.01732051 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 5.235988" />
+      <geom name="cylinder_8_wall11" type="box" pos="0.01732051 -0.01 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 5.759587" />
+    </body>
+    <body name="cylinder_9" pos="-2.79 -0.35 0.1305">
+      <freejoint name="cylinder_9_free" />
+      <geom name="cylinder_9" type="cylinder" pos="0 0 0" size="0.022 0.003" mass="0.028" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="cylinder_9_wall0" type="box" pos="0.02 0 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 0" />
+      <geom name="cylinder_9_wall1" type="box" pos="0.01732051 0.01 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 0.5235988" />
+      <geom name="cylinder_9_wall2" type="box" pos="0.01 0.01732051 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 1.047198" />
+      <geom name="cylinder_9_wall3" type="box" pos="1.224647e-18 0.02 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 1.570796" />
+      <geom name="cylinder_9_wall4" type="box" pos="-0.01 0.01732051 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 2.094395" />
+      <geom name="cylinder_9_wall5" type="box" pos="-0.01732051 0.01 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 2.617994" />
+      <geom name="cylinder_9_wall6" type="box" pos="-0.02 2.449294e-18 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 3.141593" />
+      <geom name="cylinder_9_wall7" type="box" pos="-0.01732051 -0.01 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 3.665191" />
+      <geom name="cylinder_9_wall8" type="box" pos="-0.01 -0.01732051 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 4.18879" />
+      <geom name="cylinder_9_wall9" type="box" pos="-3.67394e-18 -0.02 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 4.712389" />
+      <geom name="cylinder_9_wall10" type="box" pos="0.01 -0.01732051 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 5.235988" />
+      <geom name="cylinder_9_wall11" type="box" pos="0.01732051 -0.01 0.057" size="0.002 0.00583 0.055" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 5.759587" />
+    </body>
+    <body name="dish_10" pos="-2.9 -0.35 0.1305">
+      <freejoint name="dish_10_free" />
+      <geom name="dish_10" type="cylinder" pos="0 0 0" size="0.037 0.003" mass="0.028" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="dish_10_wall0" type="box" pos="0.035 0 0.009" size="0.002 0.009805 0.007" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 0" />
+      <geom name="dish_10_wall1" type="box" pos="0.03031089 0.0175 0.009" size="0.002 0.009805 0.007" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 0.5235988" />
+      <geom name="dish_10_wall2" type="box" pos="0.0175 0.03031089 0.009" size="0.002 0.009805 0.007" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 1.047198" />
+      <geom name="dish_10_wall3" type="box" pos="2.143132e-18 0.035 0.009" size="0.002 0.009805 0.007" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 1.570796" />
+      <geom name="dish_10_wall4" type="box" pos="-0.0175 0.03031089 0.009" size="0.002 0.009805 0.007" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 2.094395" />
+      <geom name="dish_10_wall5" type="box" pos="-0.03031089 0.0175 0.009" size="0.002 0.009805 0.007" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 2.617994" />
+      <geom name="dish_10_wall6" type="box" pos="-0.035 4.286264e-18 0.009" size="0.002 0.009805 0.007" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 3.141593" />
+      <geom name="dish_10_wall7" type="box" pos="-0.03031089 -0.0175 0.009" size="0.002 0.009805 0.007" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 3.665191" />
+      <geom name="dish_10_wall8" type="box" pos="-0.0175 -0.03031089 0.009" size="0.002 0.009805 0.007" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 4.18879" />
+      <geom name="dish_10_wall9" type="box" pos="-6.429396e-18 -0.035 0.009" size="0.002 0.009805 0.007" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 4.712389" />
+      <geom name="dish_10_wall10" type="box" pos="0.0175 -0.03031089 0.009" size="0.002 0.009805 0.007" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 5.235988" />
+      <geom name="dish_10_wall11" type="box" pos="0.03031089 -0.0175 0.009" size="0.002 0.009805 0.007" mass="0.004" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" euler="0 0 5.759587" />
+    </body>
+    <body name="mass_11" pos="-3.01 -0.35 0.1495">
+      <freejoint name="mass_11_free" />
+      <geom name="mass_11" type="box" pos="0 0 0" size="0.022 0.022 0.022" mass="0.08" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+    <body name="mass_12" pos="-2.68 0.354 0.1495">
+      <freejoint name="mass_12_free" />
+      <geom name="mass_12" type="box" pos="0 0 0" size="0.022 0.022 0.022" mass="0.1" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+    <body name="cap_13" pos="-2.79 0.354 0.1345">
+      <freejoint name="cap_13_free" />
+      <geom name="cap_13" type="cylinder" pos="0 0 0" size="0.02 0.007" mass="0.012" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+    <body name="rod_14" pos="-2.9 0.354 0.1375">
+      <freejoint name="rod_14_free" />
+      <geom name="rod_14" type="capsule" pos="0 0 0" size="0.01 0.046" mass="0.04" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" quat=".70710678 .70710678 0 0" condim="4" />
+    </body>
+    <body name="fork_15" pos="-3.01 0.354 0.1345">
+      <freejoint name="fork_15_free" />
+      <geom name="fork_15" type="box" pos="0 -0.025 0" size="0.009 0.022 0.007" mass="0.021" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="fork_15-1" type="box" pos="-0.007 0.02 0" size="0.002 0.024 0.006" mass="0.006" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="fork_151" type="box" pos="0.007 0.02 0" size="0.002 0.024 0.006" mass="0.006" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+  </worldbody>
+</mujoco>

@@ -104,6 +104,10 @@ class Scene:
 
         catch_bin.build(self)
         register_props(self, register_hands(self))
+        from physical_render import register_station
+
+        self.physical_start = 1 + max(row[18] for batch in self.instances.values() for row in batch)
+        register_station(self)
         # The last mesh has a dedicated, updatable acceleration structure.
         shirt = Garment()
         self.tag("shirt", "棉质 T 恤", "动态布料，可抓取和折叠。")

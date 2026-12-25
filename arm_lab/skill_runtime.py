@@ -125,6 +125,8 @@ class DriveSkill(Segment):
         self.indices = np.array([i for i, k in enumerate(BODY_AXES) if k in step])
         if not len(self.indices):
             raise ValueError("缺少机身参数")
+        self.translates = bool(np.any(self.indices < 2))
+        self.moves_mount = bool(np.any(self.indices < 5))
         start = c.body_axes[self.indices]
         goal = np.array([step[BODY_AXES[i]] for i in self.indices], float)
         limits = [
@@ -167,14 +169,14 @@ class DriveSkill(Segment):
     def apply(self, c):
         axes = c.body_axes.copy()
         axes[self.indices] = self.sample(1.0 if isinstance(self, GazeSkill) else c.gripper.speed)
-        if np.any(self.indices < 2):
+        if self.translates:
             if self.scene_revision != c.scene_revision:
                 self.floor = _Floor(c.obstacles, BASE + c.body_axes[:2])
                 self.scene_revision = c.scene_revision
             if self.floor._limit(BASE + c.body_axes[:2], BASE + axes[:2]) <= 1:
                 raise ValueError("底盘扫掠路径被占用")
         c.body_axes = axes
-        if np.any(self.indices < 5):
+        if self.moves_mount:
             c.mount()
             c.p = c.tcp
             c._vertical = False

@@ -689,11 +689,19 @@ def build(scene):
         table_key = "aux_bench" if s < 0 else "dry_bench"
         tag(table_key, table_name, "带抽屉和台下设备位的侧边长台。")
         box((43, 314 * s, 5.5), (413, 58, 11), carbon)
-        box((43, 314 * s, 49), (413, 64, 77), panel)
+        if table_key == "dry_bench":
+            # Leave the fourth bay hollow behind its physical drawer.
+            for side in (-1, 1):
+                box((43 + 118 * side, 314, 49), (177, 64, 77), panel)
+            box((43, 314, 35.25), (59, 64, 49.5), panel)
+        else:
+            box((43, 314 * s, 49), (413, 64, 77), panel)
         box((43, 312 * s, 89.5), (420, 75, 4.5), resin)
         for j in range(7):
             x = -134 + j * 59
             for z in (36, 74):
+                if table_key == "dry_bench" and j == 3 and z == 74:
+                    continue
                 level = "上" if z > 40 else "下"
                 tag(
                     f"{table_key}_{j + 1}_{'top' if z > 40 else 'base'}",
@@ -738,10 +746,13 @@ def build(scene):
         for sign in (-1, 1):
             box((x + 33.5 * sign, 310, 127), (4, 56, 71), enamel, soft=True)
             box((x, 310, 127 + 33.5 * sign), (63, 56, 4), enamel, soft=True)
-        box((x, 310, 119), (62, 48, 1.1), steel)
+        if number == 1:
+            box((x, 310, 119), (62, 48, 1.1), steel)
         box((x, 281, 102), (64, 4.2, 15), ink, soft=True)
         part("screen")
         box((x, 278, 102), (19, 1.4, 4), clock)
+        if number == 2:
+            continue  # Its hinged door, pull and shelf use the physics geometry.
         part("door", delta=(0, -31, 0))
         box((x, 281, 135), (64, 4.2, 50), ink, soft=True)
         box((x, 278, 130), (49, 3, 42), visor, soft=True)

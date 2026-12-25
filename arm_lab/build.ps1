@@ -17,11 +17,12 @@ try {
         $name='MSD-WetLab'
         $entry='arm_lab/g1_app.py'
         $docs=@('arm_lab/WetLab.md','arm_lab/HARNESS.md','arm_lab/LIVE_PROTOCOL.md','arm_lab/ROBOT_IO.md','arm_lab/LICENSE-GenieSimAssets.txt')
-        $assets=@('g1.xml','wet.xml','sharpa_pair.xml','sharpa_left_body.xml','sharpa_right_body.xml','grasp_profiles.json','g1_links.json','sensor_rig.json','simulation_limits.json','geometry.npz','lab_style.qss')
+        $assets=@('g1.xml','wet.xml','dry_station.xml','wet_physics.xml','physical_catalog.json','sharpa_pair.xml','sharpa_left_body.xml','sharpa_right_body.xml','grasp_profiles.json','g1_links.json','sensor_rig.json','simulation_limits.json','geometry.npz','lab_style.qss')
         $dxr=New-Item -ItemType Directory -Path 'target/package-dxr' -Force
         Get-ChildItem -LiteralPath "$PSScriptRoot/dxr" -File | Where-Object Extension -in '.cpp','.hlsl','.hlsli','.ps1' | Copy-Item -Destination $dxr.FullName
         & "$($dxr.FullName)/build.ps1"
-        $extra=@('--hidden-import','robot_runtime','--hidden-import','sensor_runtime','--collect-all','moderngl','--collect-all','glcontext','--hidden-import','_moderngl','--collect-all','cv2','--add-data',"$(Resolve-Path arm_lab/sharpa);sharpa",'--add-binary',"$($dxr.FullName)/msd_rt.dll;dxr",'--add-data',"$($dxr.FullName)/*.dxil;dxr")
+        $control=Resolve-Path 'target/release/skydive_control_fast.dll'
+        $extra=@('--add-binary',"$control;.",'--hidden-import','robot_runtime','--hidden-import','sensor_runtime','--collect-all','moderngl','--collect-all','glcontext','--hidden-import','_moderngl','--collect-all','cv2','--add-data',"$(Resolve-Path arm_lab/sharpa);sharpa",'--add-binary',"$($dxr.FullName)/msd_rt.dll;dxr",'--add-data',"$($dxr.FullName)/*.dxil;dxr")
     } else {
         $name='MSD-ArmLab'
         $entry='arm_lab/app.py'

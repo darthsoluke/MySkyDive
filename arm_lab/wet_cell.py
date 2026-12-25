@@ -6,14 +6,17 @@ from pathlib import Path
 import mujoco as mj
 import numpy as np
 from action_constraints import ActionConstraints
+from articulated import Articulated
 from body_motion import BodyMotion
+from contact_graph import ContactGraph
 from dexterity import Dexterity
 from execution import Execution, HaltReason, HaltRequest, State
 from free_motion import FreeMotion
-from g1 import G1, ORIGIN, WORLD, joint_angles
+from g1 import G1, MIRROR, ORIGIN, WORLD, joint_angles
 from garment import Garment
 from grasp_controller import GraspController
 from joint_map import RobotJointMap
+from physical_world import STATION, PhysicalWorld
 from plant import HOME, OPEN
 from room_tasks import RoomTasks
 from skill_runtime import SkillRuntime
@@ -53,13 +56,23 @@ class WetPlant:
     def __init__(self):
         self.m = mj.MjModel.from_xml_path(str(Path(__file__).with_name(self.model)))
         self.d = mj.MjData(self.m)
+        self._tcp_site = self.d.site("tcp")
         self.jmap = RobotJointMap.build(self.m)
         self.right = self.jmap.side("right").arm
+        import control_fast
+
+        self.fast = control_fast.create(self)
         self.reset()
+
+    def close(self):
+        if getattr(self, "fast", None) is not None:
+            self.fast.close()
+
+    __del__ = close
 
     @property
     def tcp(self):
-        return self.d.site("tcp").xpos * 1000
+        return self._tcp_site.xpos * 1000
 
     @property
     def gap(self):
@@ -73,6 +86,8 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
     def reset(self):
         if hasattr(self, "_plan"):
             self._clear_motion()
+        if self.fast:
+            self.fast.reset()
         mj.mj_resetData(self.m, self.d)
         self.bodies = {key: self.d.body(item.body) for key, item in ITEMS.items()}
         self._geom_item = {
@@ -81,7 +96,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             for i in np.flatnonzero(self.m.geom_bodyid == body.id)
         }
         self.world.reset()
-        self.update_obstacles()
+        self.world.physical = self.physical = PhysicalWorld(self.m, self.d)
         for gid in self._geom_item:
             self.m.geom_contype[gid] = 1
             self.m.geom_conaffinity[gid] = 3
@@ -122,10 +137,19 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
         self.tray = TrackingTray(self)
         self.m.geom_contype[self.tray.geom] = 1
         self.m.geom_conaffinity[self.tray.geom] = 3
+        self._old_ctrl = np.empty_like(self.d.ctrl)
+        self.contacts = ContactGraph(self)
+        self.mechanisms = Articulated(self)
+        self.update_obstacles()
         self.collision = CollisionGuard(self)
         self.wbc = WholeBodyController(self)
         self._catalog_version = None
         self._cube_key = None
+        self._hidden = None
+        self._station_poses = {
+            key: (ORIGIN + WORLD @ p * 0.001, WORLD) for key, p in STATIONS.items()
+        }
+        self._hand_bodies = np.concatenate([self.hands[side].bodies for side in ("left", "right")])
 
     def cube_forecast(self):
         from cube_observer import forecast
@@ -137,21 +161,37 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             poses = self.robot_poses()
         for key, b in self.bodies.items():
             poses[key] = (ORIGIN + WORLD @ b.xpos, WORLD @ b.xmat.reshape(3, 3))
-        for key, p in STATIONS.items():
-            poses[key] = (ORIGIN + WORLD @ p * 0.001, WORLD)
-        poses.update(self.dex.poses(self))
-        return self.pack_poses(poses)
+        poses.update(self._station_poses)
+        if self.dex.pen or self.dex.cube.active:
+            self._hidden = None
+            poses.update(self.dex.poses(self))
+            return self.pack_poses(poses)
+        # Inactive pen and puzzle have fixed hidden transforms. Keep their
+        # packed slots until entering precision mode, and batch both hands.
+        if self._hidden is None:
+            tail = {"pen": (np.array([0.0, 0.0, -3.0]), np.eye(3))} | self.dex.cube.poses()
+            self._hidden = self.pack_poses(tail)
+        links = self.pack_poses(poses)
+        ids = self._hand_bodies
+        out = np.empty((len(links) + len(ids) + len(self._hidden), 12), dtype="<f4")
+        out[: len(links)] = links
+        out[-len(self._hidden) :] = self._hidden
+        hands = out[len(links) : len(links) + len(ids)]
+        hands[:, :3] = (self.d.xpos[ids] @ WORLD.T + ORIGIN) * [100, -100, 100]
+        rot = WORLD @ self.d.xmat[ids].reshape(-1, 3, 3)
+        hands[:, 3:] = (MIRROR @ rot.transpose(0, 2, 1) @ MIRROR).reshape(-1, 9)
+        return out
 
     def position(self, key):
-        return self.bodies[key].xpos * 1000
+        return self.physical.position(key)
 
-    def occupant(self, target):
+    def occupant(self, target, positions=None):
         xy = STATIONS[target][:2]
         for key, item in ITEMS.items():
             if self.world.objects[key].damage:
                 continue
-            p = self.position(key)
-            if p[2] < item.height / 2 + 3 and np.max(abs(p[:2] - xy)) < 56:
+            p = self.position(key) if positions is None else positions[key]
+            if p[2] < item.height / 2 + 3 and abs(p[0] - xy[0]) < 56 and abs(p[1] - xy[1]) < 56:
                 return key
         for key in self.world.changed:
             obj = self.world.objects[key]
@@ -164,7 +204,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
                 return key
         return None
 
-    def objects(self, only=None):
+    def objects(self, only=None, *, mechanisms=None):
         rows = [
             {
                 "id": "shirt",
@@ -175,6 +215,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
                 "active": self.fabric,
             }
         ]
+        positions = {key: self.position(key) for key in ITEMS}
         for key, item in ITEMS.items():
             rows.append(
                 {
@@ -184,7 +225,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
                     "active": not (self.fabric or self.dex.mode),
                     "in_bin": self.in_bin(key),
                     "description": item.description,
-                    "position_mm": self.position(key).round(1).tolist(),
+                    "position_mm": positions[key].round(1).tolist(),
                     "home_mm": self.homes[key].tolist(),
                     "height_mm": item.height,
                     "grasp_z_mm": item.grasp,
@@ -203,7 +244,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
                         "station_c": "用 525 nm 模拟光束测量透光率。",
                     }[key],
                     "position_mm": p.tolist(),
-                    "occupied_by": self.occupant(key),
+                    "occupied_by": self.occupant(key, positions),
                 }
             )
         # Static objects are shared until layout changes. Live rows are copied
@@ -231,6 +272,13 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
         for row in rows:
             if row["id"] in catalog:
                 catalog[row["id"]].update(row)
+        if not only or only in STATION:
+            live = self.physical.catalog(
+                mechanisms if mechanisms is not None else self.mechanisms.state()
+            )
+            if only:
+                return [live[only]]
+            catalog.update(live)
         return list(catalog.values())
 
     def in_bin(self, key):
@@ -265,8 +313,8 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             },
         }
 
-    def handoff_state(self):
-        g = self.grasp()
+    def handoff_state(self, grasp=None):
+        g = grasp if grasp is not None else self.grasp()
         weight = (
             self.m.body_mass[self.bodies[self.held].id] * np.linalg.norm(self.m.opt.gravity)
             if self.held in self.bodies
@@ -291,10 +339,13 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             data.update(self.handoff.state())
         return data
 
-    def state(self):
+    def state(self, *, grasp=None):
         return {
-            "handoff": self.handoff_state(),
+            "handoff": self.handoff_state(grasp),
             "grasp_revision": self.gripper.revision,
+            "mechanisms": self.mechanisms.state(),
+            "mechanism_revision": self.mechanisms.mechanism_revision,
+            "contact_revision": self.contacts.contact_revision,
             "tcp_mm": self.tcp.round(1).tolist(),
             "arm_channels": self.skills.arm_state(),
             "left_orientation_deg": self.wbc.pose(self, "left")[3:].round(2).tolist(),
@@ -479,6 +530,8 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
         for step in plan:
             op = self._task = step["op"]
             key = step.get("object")
+            if key in STATION and op not in ("navigate", "inspect"):
+                raise ValueError("该物体由真实接触驱动")
             self.world.push_targets = []
             if op == "handoff":
                 from bimanual import HandoffSkill
@@ -826,13 +879,18 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
         if self.phase == State.COMPLETED:
             self.phase = State.HOLDING if self.grasp().object_id else State.READY
         old_body = self.body_axes
-        old_ctrl = self.d.ctrl.copy()
+        np.copyto(self._old_ctrl, self.d.ctrl)
         try:
             self.tray.step()
             self.drive()
             self.tray.update(self)
-            self._delta_body = self.body_axes - old_body
-            self._delta_ctrl = self.d.ctrl - old_ctrl
+            self.contacts.update(self)
+            if self.collision.allowed:
+                self.collision.validate_contacts(self)
+            if self.mechanisms.update(self):
+                self.update_obstacles()
+            np.subtract(self.body_axes, old_body, out=self._delta_body)
+            np.subtract(self.d.ctrl, self._old_ctrl, out=self._delta_ctrl)
             if self.fabric:
                 self.cloth_ticks += 1
                 if self.cloth_ticks == 4:

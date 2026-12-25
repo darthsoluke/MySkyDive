@@ -7,6 +7,7 @@ from types import MappingProxyType
 
 import numpy as np
 from execution import State
+from physical_render import PhysicalSceneSnapshot
 
 
 class ObservationSource(StrEnum):
@@ -98,6 +99,7 @@ class ObservationSnapshot:
     mounts: Mapping
     revisions: Mapping
     tray_revision: int
+    physical_scene: PhysicalSceneSnapshot
     source: ObservationSource = ObservationSource.SIM_TRUTH
 
     @classmethod

@@ -54,11 +54,18 @@ class JointTests(unittest.TestCase):
                 vel.extend(g.qvel)
         self.assertEqual(sorted(motors), list(range(m.nu)))
         self.assertEqual(set(vel), set(self.j.robot_dofs))
-        for name in ("block", "jar", "bottle"):
+        self.assertEqual(len(self.j.objects), 20)
+        self.assertTrue({"block", "jar", "bottle", "marker"} <= self.j.objects.keys())
+        for name in self.j.objects:
             b = self.j.free_body(name)
             pos.extend(b.qpos)
             vel.extend(b.qvel)
-        for name in ("tray_x", "tray_y"):
+        self.assertTrue(
+            {"tray_x", "tray_y", "drawer_x", "door_z", "button_z", "dial_z", "travel"}
+            <= self.j.passive.keys()
+        )
+        for name, jid in self.j.passive.items():
+            self.assertEqual(m.joint(name).id, jid)
             pos.append(m.joint(name).qposadr[0])
             vel.append(m.joint(name).dofadr[0])
         self.assertEqual(sorted(pos), list(range(m.nq)))

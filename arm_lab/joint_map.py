@@ -6,6 +6,7 @@ from types import MappingProxyType
 
 import mujoco as mj
 import numpy as np
+from physical_world import CATALOG
 
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
 HAND_ORDER = (
@@ -120,6 +121,7 @@ class FreeBody:
 
 @dataclass(frozen=True, slots=True)
 class RobotJointMap:
+    passive: Mapping[str, int]
     arms: Mapping[str, ArmMap]
     objects: Mapping[str, FreeBody]
     mocaps: Mapping[str, int]
@@ -128,13 +130,25 @@ class RobotJointMap:
     @classmethod
     def build(cls, model):
         arms = {s: ArmMap.build(model, s, p) for s, p in (("left", "aux_"), ("right", ""))}
-        objects = {k: FreeBody.build(model, k) for k in ("block", "jar", "bottle")}
+        objects = {
+            name: FreeBody.build(model, name)
+            for spec in CATALOG.values()
+            if spec["kind"] == "free"
+            for name in spec["bodies"]
+        }
+        passive = {
+            name: model.joint(name).id for spec in CATALOG.values() for name in spec["joints"]
+        }
         mocaps = {model.body(i).name: int(x) for i, x in enumerate(model.body_mocapid) if x >= 0}
         robot_dofs = indices(
             np.concatenate([g.qvel for a in arms.values() for g in (a.arm, a.hand)])
         )
         return cls(
-            MappingProxyType(arms), MappingProxyType(objects), MappingProxyType(mocaps), robot_dofs
+            MappingProxyType(passive),
+            MappingProxyType(arms),
+            MappingProxyType(objects),
+            MappingProxyType(mocaps),
+            robot_dofs,
         )
 
     def side(self, arm: str) -> ArmMap:

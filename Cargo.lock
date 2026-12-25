@@ -4805,6 +4805,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "skydive-control-fast"
+version = "0.1.0"
+
+[[package]]
 name = "skydive-gui"
 version = "0.1.0"
 dependencies = [

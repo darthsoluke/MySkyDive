@@ -28,6 +28,7 @@ class HandTouch:
                         else 2
                     )
                     break
+        self.component = 3 * self.finger + self.kind
         self.bias_force = -m.opt.gravity * m.body_subtreemass[palm]
         self.com = d.subtree_com[palm]
         self.site = d.site(side + "_ft")
@@ -93,7 +94,9 @@ class HandTouch:
         loads = d.efc_force[rows]
         keys = owner.item_ids[other[cols]]
         weights = np.bincount(keys, weights=loads, minlength=len(owner.keys))
-        obj = weights[1:].argmax() + 1 if weights[1:].max() > 0.001 else 0
+        obj = weights[1:].argmax() + 1
+        if weights[obj] <= 0.001:
+            obj = 0
         if weights[obj] < 0.001:
             self.clear()
             return
@@ -112,9 +115,7 @@ class HandTouch:
         self.ticks += 1
         self.key = key
         self.force[:] = np.bincount(digit, weights=fn, minlength=5)
-        self.components[:] = np.bincount(
-            3 * digit + self.kind[g], weights=fn, minlength=15
-        ).reshape(5, 3)
+        self.components[:] = np.bincount(self.component[g], weights=fn, minlength=15).reshape(5, 3)
         frame = d.contact.frame[ix].reshape(-1, 3, 3)
         rt = rows[:, None] + owner.tangent
         ft = d.efc_force[rt]
@@ -155,12 +156,12 @@ class HandTouch:
             else:
                 self.rotation.fill(0)
         # For the hand, -J^T lambda_normal points into the object.
-        if len(owner.lambda_n) != d.nefc:
-            owner.lambda_n = np.zeros(d.nefc)
-        else:
-            owner.lambda_n.fill(0)
-        owner.lambda_n[rows] = -fn
-        mj.mj_mulJacTVec(c.m, d, owner.tau, owner.lambda_n)
+        if owner.lambda_n.size < d.nefc:
+            owner.lambda_n = np.empty(2 * d.nefc)
+        multipliers = owner.lambda_n[: d.nefc]
+        multipliers.fill(0)
+        multipliers[rows] = -fn
+        mj.mj_mulJacTVec(c.m, d, owner.tau, multipliers)
         self.torque[:] = owner.tau[self.hand_dofs]
 
     def state(self):
@@ -189,21 +190,55 @@ class Tactile(dict):
             raise ValueError("Wave tactile forces require an elliptic contact cone")
         super().__init__((side, HandTouch(c, side)) for side in ("left", "right"))
         self.item_ids = np.zeros(c.m.ngeom, np.int32)
-        self.keys = (None, *c.bodies)
-        for geom, key in c._geom_item.items():
+        self.keys = (None, *c.physical.entities)
+        for geom, key in c.physical.geom_keys.items():
             self.item_ids[geom] = self.keys.index(key)
         self.tangent = np.array([1, 2], np.int32)
         self.lambda_n = np.zeros(0)
         self.tau = np.zeros(c.m.nv)
+        # Each bit represents one hand. XOR excludes same-hand pairs
+        # while retaining BOTH observations for a left/right contact.
+        self.sides = (self["left"].finger >= 0).astype(np.uint8)
+        self.sides |= (self["right"].finger >= 0).astype(np.uint8) << 1
+        self.dispatch = np.empty((3, 128), dtype=np.uint8)
+        self.hands = tuple(enumerate(self.values()))
+        self.signature = None
+        from control_fast import FastContacts
+
+        self.fast = FastContacts(c, self) if c.fast else None
+
+    def _dispatch(self, geom):
+        if len(geom) > self.dispatch.shape[1]:
+            self.dispatch = np.empty((3, 2 * len(geom)), dtype=np.uint8)
+        first, other, hits = self.dispatch[:, : len(geom)]
+        np.take(self.sides, geom[:, 0], out=first, mode="clip")
+        np.take(self.sides, geom[:, 1], out=other, mode="clip")
+        np.bitwise_xor(first, other, out=hits)
+        present = np.bitwise_or.reduce(hits)
+        contacts = []
+        for shift, hand in self.hands:
+            bit = 1 << shift
+            if not present & bit:
+                contacts.append(None)
+                continue
+            ix = np.flatnonzero(hits if present == bit else hits & bit)
+            second = ((first[ix] & bit) == 0).astype(np.int32)
+            contacts.append((ix, geom[ix, second], geom[ix, 1 - second], 1 - 2 * second))
+        return contacts
 
     def update(self, c):
+        if self.fast:
+            return self.fast.apply(c, self)
         geom = c.d.contact.geom
-        for hand in self.values():
+        # Cache only row routing. Addresses, positions and forces are live.
+        signature = geom.tobytes()
+        if signature != self.signature:
+            self.contacts = self._dispatch(geom)
+            self.signature = signature
+        for shift, hand in self.hands:
             hand.wrist()
-            hit = hand.finger[geom] >= 0
-            ix = np.flatnonzero(hit[:, 0] != hit[:, 1])
-            if not len(ix):
+            rows = self.contacts[shift]
+            if rows is None:
                 hand.clear()
-                continue
-            second = hit[ix, 1].astype(np.int32)
-            hand.sample(c, ix, geom[ix, second], geom[ix, 1 - second], 1 - 2 * second, self)
+            else:
+                hand.sample(c, *rows, self)

@@ -3,6 +3,17 @@
 import numpy as np
 
 
+def _cross_rows(a, b):
+    # The patch matrices always have shape (N, 3).
+    x, y, z = a.T
+    u, v, w = b.T
+    out = np.empty_like(a)
+    out[:, 0] = y * w - z * v
+    out[:, 1] = z * u - x * w
+    out[:, 2] = x * v - y * u
+    return out
+
+
 def fingertip_rotation(data, root, bodies, points):
     """Fit rigid twist to sticking patches, after eliminating translation.
 
@@ -10,10 +21,10 @@ def fingertip_rotation(data, root, bodies, points):
     A small length-squared regularizer damps nearly collinear contacts.
     """
     tw = data.cvel[bodies]
-    velocity = tw[:, 3:] + np.cross(tw[:, :3], points - data.subtree_com[root])
+    velocity = tw[:, 3:] + _cross_rows(tw[:, :3], points - data.subtree_com[root])
     r = points - points.mean(axis=0)
     moment = r.T @ r
-    rhs = np.cross(r, velocity).sum(axis=0)
+    rhs = _cross_rows(r, velocity).sum(axis=0)
     return np.linalg.solve((moment.trace() + 5e-6) * np.eye(3) - moment, rhs)
 
 

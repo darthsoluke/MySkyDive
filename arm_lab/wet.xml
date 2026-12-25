@@ -106,6 +106,8 @@
       <geom name="tray_support" type="box" size=".047 .039 .003" mass=".22" contype="1" conaffinity="3" friction="1.1 .005 .001" />
     </body>
   </worldbody>
+  <include file="dry_station.xml"/>
+  <include file="wet_physics.xml"/>
   <actuator>
     <position joint="q1" kp="1900" dampratio="1" />
     <position joint="q2" kp="2100" dampratio="1" />

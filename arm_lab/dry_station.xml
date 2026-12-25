@@ -1,0 +1,63 @@
+<mujoco>
+  <worldbody>
+    <!-- Fixed carcasses around the drawer bay and the hinged door. -->
+    <geom name="bench_left" type="box" pos="-2.945 -1.245 -0.3" size=".32 .885 .385" contype="1" conaffinity="3" />
+    <geom name="bench_right" type="box" pos="-2.945 1.115 -0.3" size=".32 .885 .385" contype="1" conaffinity="3" />
+    <geom name="bench_base" type="box" pos="-2.945 -.065 -.4375" size=".32 .295 .2475" contype="1" conaffinity="3" />
+    <geom name="oven_back" type="box" pos="-3.205 .785 .48" size=".025 .355 .355" contype="1" conaffinity="3" />
+    <geom name="oven_left" type="box" pos="-2.915 .45 .48" size=".275 .02 .355" contype="1" conaffinity="3" />
+    <geom name="oven_right" type="box" pos="-2.915 1.12 .48" size=".275 .02 .355" contype="1" conaffinity="3" />
+    <geom name="oven_ceiling" type="box" pos="-2.915 .785 .815" size=".275 .315 .02" contype="1" conaffinity="3" />
+    <geom name="oven_floor" type="box" pos="-2.915 .785 .145" size=".275 .315 .02" contype="1" conaffinity="3" />
+    <geom name="oven_console" type="box" pos="-2.615 .785 .23" size=".021 .32 .075" contype="1" conaffinity="3" />
+    <geom name="counter" type="box" pos="-2.925 -0.065 0.105" size="0.375 2.1 0.0225" mass="0.03" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    <body name="dry_bench_4_top" pos="-2.615 -0.065 -0.05">
+      <joint name="drawer_x" type="slide" axis="1 0 0" damping="7" frictionloss="0.65" armature="0" range="0 0.29" />
+      <geom name="face" type="box" pos="0 0 0" size="0.01 0.29 0.13" mass="0.45" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="bottom" type="box" pos="-0.17 0 -0.115" size="0.16 0.28 0.0065" mass="0.42" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="back" type="box" pos="-0.324 0 -0.005" size="0.006 0.28 0.105" mass="0.13" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="side0" type="box" pos="-0.17 -0.273 -0.005" size="0.16 0.007 0.105" mass="0.13" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="post0" type="box" pos="0.065 -0.085 0.04" size="0.055 0.008 0.009" mass="0.02" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="side1" type="box" pos="-0.17 0.273 -0.005" size="0.16 0.007 0.105" mass="0.13" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="post1" type="box" pos="0.065 0.085 0.04" size="0.055 0.008 0.009" mass="0.02" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="handle" type="box" pos="0.12 0 0.04" size="0.009 0.093 0.011" mass="0.06" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+    <geom name="cheek0" type="box" pos="-2.81 -0.36 -0.05" size="0.18 0.004 0.13" mass="0.03" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    <geom name="cheek1" type="box" pos="-2.81 0.23 -0.05" size="0.18 0.004 0.13" mass="0.03" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    <geom name="sill" type="box" pos="-2.81 -0.065 -0.19" size="0.18 0.28 0.007" mass="0.03" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    <body name="oven_2_door" pos="-2.615 1.105 0.56">
+      <joint name="door_z" type="hinge" axis="0 0 1" damping="0.24" frictionloss="0.035" armature="0" range="0 1.6" />
+      <geom name="panel" type="box" pos="0 -0.32 0" size="0.021 0.32 0.25" mass="1.35" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="pull" type="box" pos="0.11 -0.555 -0.13" size="0.011 0.09 0.011" mass="0.14" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="fastener0" type="box" pos="0.0655 -0.635 -0.13" size="0.0445 0.009 0.009" mass="0.03" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="fastener1" type="box" pos="0.0655 -0.475 -0.13" size="0.0445 0.009 0.009" mass="0.03" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+    <geom name="shelf" type="box" pos="-2.735 0.785 0.4" size="0.082 0.3 0.008" mass="0.03" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    <geom name="control_box" type="box" pos="-2.7 0.16 0.165" size="0.098 0.13 0.0375" mass="0.03" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    <body name="button" pos="-2.645 0.09 0.2175">
+      <joint name="button_z" type="slide" axis="0 0 -1" damping="3.5" frictionloss="0" armature="0" range="0 0.008" stiffness="550" springref="0" />
+      <geom name="pushbutton" type="cylinder" pos="0 0 0" size="0.014 0.006" mass="0.018" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+    <body name="dial" pos="-2.666 0.205 0.222">
+      <joint name="dial_z" type="hinge" axis="0 0 1" damping="0.012" frictionloss="0.004" armature=".00012" range="-1.57 1.57" />
+      <geom name="dial_grip" type="cylinder" pos="0 0 0" size="0.024 0.017" mass="0.05" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="fin" type="box" pos="0 0 0.022" size="0.029 0.005 0.006" mass="0.008" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+    </body>
+    <body name="trolley" pos="-2.685 -1.182 0.17">
+      <joint name="travel" type="slide" axis="0 1 0" damping="0.45" frictionloss="0.08" armature="0" range="-0.17 0.17" />
+      <joint name="suspension" type="slide" axis="0 0 1" damping="1" frictionloss="0" armature="0" range="-0.012 0.012" />
+      <geom name="deck" type="box" pos="0 0 0" size="0.092 0.12 0.007" mass="0.31" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <geom name="bumper" type="box" pos="0 -0.11 0.028" size="0.065 0.008 0.025" mass="0.06" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" />
+      <body name="axle_0" pos="0 -0.078 -0.02">
+        <joint name="spin_0" type="hinge" axis="1 0 0" damping="4e-05" frictionloss="0" armature="0" />
+        <geom name="wheel0_-1" type="cylinder" pos="-0.075 0 0" size="0.0225 0.006" mass="0.021" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" quat=".70710678 0 .70710678 0" />
+        <geom name="wheel0_1" type="cylinder" pos="0.075 0 0" size="0.0225 0.006" mass="0.021" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" quat=".70710678 0 .70710678 0" />
+      </body>
+      <body name="axle_1" pos="0 0.078 -0.02">
+        <joint name="spin_1" type="hinge" axis="1 0 0" damping="4e-05" frictionloss="0" armature="0" />
+        <geom name="wheel1_-1" type="cylinder" pos="-0.075 0 0" size="0.0225 0.006" mass="0.021" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" quat=".70710678 0 .70710678 0" />
+        <geom name="wheel1_1" type="cylinder" pos="0.075 0 0" size="0.0225 0.006" mass="0.021" contype="1" conaffinity="3" friction="1 .005 .001" solref=".005 1" quat=".70710678 0 .70710678 0" />
+      </body>
+    </body>
+  </worldbody>
+</mujoco>

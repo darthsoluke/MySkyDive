@@ -5,14 +5,39 @@ capsules and convex hulls are queried directly even for pairs which share
 a contact mask. Only the scratch MjData is touched during admission.
 """
 
+from dataclasses import dataclass
+
 import mujoco as mj
 import numpy as np
+from mobility import NavigationFootprint
 
 MIN_DISTANCE = 0.006
 HORIZON = 0.032
 CERTIFICATE = 0.052
 PAIR_HORIZON = 0.115
 GAIN = 8.0
+
+
+@dataclass(frozen=True, slots=True)
+class ContactPermission:
+    """A local contact lease for a particular hand, part and force direction."""
+
+    arm: str
+    robot_geoms: tuple[str, ...]
+    target: str
+    target_part: str
+    allowed_direction: tuple[float, float, float]
+    max_force_n: float
+    expires_tick: int
+
+
+@dataclass(frozen=True, slots=True)
+class CollisionGeometry:
+    """A collision region is a set of model geom IDs, never a navigation box."""
+
+    robot: tuple[int, ...]
+    target: tuple[int, ...]
+    permission: ContactPermission | None = None
 
 
 class CollisionGuard:
@@ -50,29 +75,142 @@ class CollisionGuard:
                     b = m.body_parentid[b]
             self.bounds[side] = reach
         self.robot = np.concatenate(list(self.gids.values()))
-        self.items = {k: np.flatnonzero(self.body == b.id) for k, b in c.bodies.items()}
+        self.items = {
+            k: np.asarray(entity.geom_ids, dtype=np.intp)
+            for k, entity in c.physical.entities.items()
+        }
+        self.robot_roots = set(roots[self.robot])
         self.scene = np.setdiff1d(np.arange(m.ngeom), self.robot)
+        self.wrist_span = {}
+        for side in self.names:
+            group = c.jmap.side(side)
+            b = group.wrist_body
+            length = 0.0
+            while b != m.jnt_bodyid[group.arm.joint_ids[0]]:
+                length += np.linalg.norm(m.body_pos[b])
+                b = m.body_parentid[b]
+            self.wrist_span[side] = length
+        self.shoulders = tuple(
+            c.d.xanchor[c.jmap.side(side).arm.joint_ids[0]] for side in self.names
+        )
+        self.span = max(1.45, *(reach.max() + PAIR_HORIZON for reach in self.bounds.values()))
+        self.radii = m.geom_rbound[self.scene]
+        self.local_scene = None
         self.torso = m.ngeom
-        self._lever = 3 * m.geom_rbound[:, None]
+        self._lever = m.geom_rbound / np.sqrt(2.0)
         self.room = None
+        self.proxy_boxes = None
         self.body = np.r_[self.body, self.mount]
         self.fromto = np.empty(6)
+        from control_fast import FastCollision
+
+        self.fast = FastCollision(c, self) if c.fast else None
         self._groups = None
         self._pairs(c)
 
     def allow(self, c, side, key):
-        """Authorize only the designated hand's fingers on one rigid target."""
-        if side not in self.names or (key is not None and key not in self.items):
+        """Legacy pick can authorize a free object, never an entire mechanism."""
+        if side not in self.names or (
+            key is not None and (key not in self.items or c.physical.entities[key].kind != "free")
+        ):
             raise ValueError("未知手臂或接触目标")
-        self.allowed[side] = key
+        if key is None:
+            self.allowed.pop(side, None)
+        else:
+            self.allowed[side] = CollisionGeometry(
+                tuple(np.flatnonzero(self.tips[side])), tuple(self.items[key])
+            )
         self._groups = None
+
+    def authorize(self, c, permission: ContactPermission):
+        """Resolve names once and restrict the exception to distal geometry pairs."""
+        side = permission.arm
+        direction = np.asarray(permission.allowed_direction, float)
+        if (
+            side not in self.names
+            or permission.target not in self.items
+            or not permission.robot_geoms
+            or not permission.target_part
+            or direction.shape != (3,)
+            or not np.isclose(direction @ direction, 1.0)
+            or not 0 < permission.max_force_n < np.inf
+            or not c.seq < permission.expires_tick
+        ):
+            raise ValueError("无效接触许可")
+        try:
+            target = self.m.geom(permission.target_part).id
+            robot = tuple(self.m.geom(name).id for name in permission.robot_geoms)
+        except KeyError as exc:
+            raise ValueError("未知接触部件") from exc
+        if target not in self.items[permission.target] or not self.tips[side][list(robot)].all():
+            raise ValueError("接触部件与手臂或目标不匹配")
+        self.allowed[side] = CollisionGeometry(robot, (target,), permission)
+        self._groups = None
+
+    def validate_contacts(self, c):
+        for side, region in tuple(self.allowed.items()):
+            p = region.permission
+            if p is None:
+                continue
+            if c.seq >= p.expires_tick:
+                self.allow(c, side, None)
+                continue
+            target = region.target[0]
+            load = 0.0
+            axial = 0.0
+            wrench = np.empty(6)
+            for ix in np.flatnonzero((c.d.contact.geom == target).any(axis=1)):
+                a, b = c.d.contact.geom[ix]
+                if (b if a == target else a) not in region.robot:
+                    continue
+                mj.mj_contactForce(self.m, c.d, ix, wrench)
+                force = wrench[:3] @ c.d.contact.frame[ix].reshape(3, 3)
+                load += np.linalg.norm(force)
+                axial += (1 if b == target else -1) * (force @ p.allowed_direction)
+            if load > p.max_force_n or axial < -0.01:
+                self.allow(c, side, None)
+                raise ValueError("部件接触超力或方向错误")
 
     def _pairs(self, c):
         held = c.held
         owner = c.gripper.side if held else None
-        if self._groups == (held, owner) and self.room is c.obstacles:
+        if self.room is not c.obstacles:
+            # A drawer or trolley can update its navigation footprint every
+            # tick. Their actual geoms already move with the MuJoCo state.
+            self.room = c.obstacles
+            self._certified = False
+            self._sweep_key = None
+            boxes = tuple(tuple(v) for v in c.obstacles if not isinstance(v, NavigationFootprint))
+            if boxes != self.proxy_boxes:
+                self.proxy_boxes = boxes
+                self._groups = None
+        # Project swept reach on the world X axis. Shoulder anchors are
+        # invariant under the seven revolute joints. Include the load's
+        # actual wrist-relative extent, even during slip. Recheck every
+        # environment sphere each tick, including freely moving objects.
+        if self.fast:
+            mask, changed = self.fast.active(c, self, owner, PAIR_HORIZON)
+        else:
+            x, y = self.shoulders[0][0], self.shoulders[1][0]
+            span = self.span
+            if held:
+                cargo = self.items[held]
+                wrist = c.d.xpos[c.jmap.side(owner).wrist_body]
+                offset = c.d.geom_xpos[cargo] - wrist
+                extent = (
+                    np.sqrt(np.einsum("ij,ij->i", offset, offset)) + self.m.geom_rbound[cargo]
+                ).max()
+                span = max(span, self.wrist_span[owner] + extent + PAIR_HORIZON)
+            centres = c.d.geom_xpos[self.scene, 0]
+            mask = (centres + self.radii >= min(x, y) - span) & (
+                centres - self.radii <= max(x, y) + span
+            )
+            changed = not np.array_equal(mask, self.local_scene)
+        if self.local_scene is None or changed:
+            self.local_scene = mask.copy()
+            self._groups = None
+        if self._groups == (held, owner):
             return
-        self.room = c.obstacles
         self._groups = held, owner
         self._certified = False
         self._sweep_key = None
@@ -92,7 +230,7 @@ class CollisionGuard:
         # Box proxy for walls and remote furniture. The table, bin, tray
         # and vessels already have exact shapes in the dynamics model.
         boxes = []
-        for footprint in c.obstacles:
+        for footprint in self.proxy_boxes:
             x, y, a, b = np.asarray(footprint) * 0.001
             if x >= -0.48 and a <= 0.59 and y >= -0.79 and b <= 0.1:
                 continue
@@ -103,7 +241,15 @@ class CollisionGuard:
         self.mid[self.torso + 1 :] = boxes[:, :3]
         self.ext[self.torso + 1 :] = boxes[:, 3:]
         self.lookup = np.r_[self.lookup, np.zeros(len(boxes), int)]
-        env = np.r_[np.setdiff1d(self.scene, self.cargo), np.arange(self.torso, len(self.mid))]
+        active = self.scene[self.local_scene]
+        self.active = np.r_[self.robot, active]
+        self.dynamic = self.active[self.body[self.active] != 0]
+        self.dynamic_lever = self._lever[self.dynamic]
+        self.local_dynamic = self.local[self.dynamic]
+        self.size_dynamic = self.size[self.dynamic]
+        fixed = self.scene[self.body[self.scene] == 0]
+        self._update_boxes(c.d, fixed, self.local[fixed], self.size[fixed])
+        env = np.r_[np.setdiff1d(active, self.cargo), np.arange(self.torso, len(self.mid))]
         first, second = self.movable[R], self.movable[L]
         self.cross = np.repeat(first, len(second)), np.tile(second, len(first))
         self.left_root = self.m.body("aux_mount").id
@@ -115,9 +261,9 @@ class CollisionGuard:
             others = np.r_[self.movable[opp], fixed]
             a = np.repeat(ids, len(others))
             b = np.tile(others, len(ids))
-            key = self.allowed.get(side)
-            if key:
-                mask = ~(np.isin(a, np.flatnonzero(self.tips[side])) & np.isin(b, self.items[key]))
+            region = self.allowed.get(side)
+            if region:
+                mask = ~(np.isin(a, region.robot) & np.isin(b, region.target))
                 a, b = a[mask], b[mask]
             self.pairs[side] = (a, b)
         a, b = self.pairs[R]
@@ -127,17 +273,30 @@ class CollisionGuard:
         self.window = np.full(len(self.pairs[None][0]), CERTIFICATE)
         self.window[np.isin(self.pairs[None][1], second)] += PAIR_HORIZON - HORIZON
 
+        if self.fast:
+            self.fast.update(self)
+
+    def _update_boxes(self, d, ids, local, size):
+        if self.fast and ids is self.dynamic:
+            return self.fast.boxes(self, d, ids, local, size)
+        rot = d.geom_xmat[ids].reshape(-1, 3, 3)
+        self.mid[ids] = d.geom_xpos[ids] + np.einsum("ijk,ik->ij", rot, local)
+        self.ext[ids] = np.einsum("ijk,ik->ij", abs(rot), size)
+
     def _boxes(self, d):
         n = self.torso
-        rot = d.geom_xmat.reshape(-1, 3, 3)
-        self.mid[:n] = d.geom_xpos + np.einsum("ijk,ik->ij", rot, self.local)
-        self.ext[:n] = np.einsum("ijk,ik->ij", abs(rot), self.size)
+        self._update_boxes(d, self.dynamic, self.local_dynamic, self.size_dynamic)
+        self._trunk(d, n)
+
+    def _trunk(self, d, n):
         R = d.xmat[self.mount].reshape(3, 3)
         self.mid[n] = d.xpos[self.mount] + R @ [0.195, 0.234, 0.345]
         self.axis = R[:, 2]
         self.ext[n] = 0.105 + 0.2 * abs(self.axis)
 
     def _candidates(self, a, b, pad):
+        if self.fast:
+            return self.fast.overlap(a, b, pad)
         x, y, z = self.mid.T
         w, h, t = self.ext.T
         test = (
@@ -215,21 +374,35 @@ class CollisionGuard:
                 if dist < limit:
                     yield g, h, dist
 
+    def _external_speed(self, d, body, witness, normal):
+        if body == 0 or self.m.body_rootid[body] in self.robot_roots:
+            return 0.0
+        twist = d.cvel[body]
+        offset = witness - d.subtree_com[self.m.body_rootid[body]]
+        return normal @ (twist[3:] + np.cross(twist[:3], offset))
+
     def barriers(self, c, J):
         self._pairs(c)
         d = c.d
         # A certificate bounds the displacement of *every* point on every
         # mesh by centre travel plus rbound times a matrix norm. Only skip
         # exact distance queries while no barrier can possibly be active.
-        if self._certified:
-            translation = np.abs(d.geom_xpos - self._pos).max(axis=1)
-            change = np.abs(self._lever * (d.geom_xmat - self._rot)).max(axis=1)
-            trunk = np.abs(d.xpos[self.mount] - self._base).max()
-            turn = np.abs(d.xmat[self.mount] - self._mount_rot).max()
-            if (
-                1.733 * trunk + 2.4 * turn < self._margin[self.torso]
-                and (1.733 * translation + change < self._margin[: self.torso]).all()
-            ):
+        if self._certified and self.fast:
+            if self.fast.valid():
+                return []
+        elif self._certified:
+            # For two rotations the two nonzero singular values of R1-R0
+            # are equal. Its spectral norm is the Frobenius norm / sqrt(2).
+            dp = d.geom_xpos[self.dynamic] - self._pos
+            dr = d.geom_xmat[self.dynamic] - self._rot
+            travel = np.sqrt(np.einsum("ij,ij->i", dp, dp))
+            travel += self.dynamic_lever * np.sqrt(np.einsum("ij,ij->i", dr, dr))
+            base = d.xpos[self.mount] - self._base
+            turn = d.xmat[self.mount] - self._mount_rot
+            # Farthest point of the conservative torso capsule lies within
+            # 0.8 m of its mount (centre offset + half-length + radius).
+            trunk = np.sqrt(base @ base) + 0.8 * np.sqrt(0.5 * (turn @ turn))
+            if trunk < self._margin[self.torso] and (travel < self.dynamic_margin).all():
                 return []
         closest = {}
         clearance = np.full(len(self.mid), CERTIFICATE - HORIZON)
@@ -250,11 +423,14 @@ class CollisionGuard:
                 closest[key] = (dist, self.fromto.copy())
         self._certified = not closest
         if self._certified:
-            self._pos = d.geom_xpos.copy()
-            self._rot = d.geom_xmat.copy()
+            self._pos = d.geom_xpos[self.dynamic]
+            self._rot = d.geom_xmat[self.dynamic]
             self._base = d.xpos[self.mount].copy()
             self._mount_rot = d.xmat[self.mount].copy()
             self._margin = clearance * 0.5
+            self.dynamic_margin = self._margin[self.dynamic]
+            if self.fast:
+                self.fast.certify(self)
             return []
         rows = []
         for (a, b), (dist, w) in sorted(closest.items(), key=lambda item: item[1][0])[:8]:
@@ -262,7 +438,8 @@ class CollisionGuard:
                 raise ValueError("机械臂接触了禁止区域")
             delta = w[3:] - w[:3]
             n = delta / max(np.linalg.norm(delta), 1e-12)
-            rows.append((n @ (J(b, w[3:]) - J(a, w[:3])), -GAIN * (dist - MIN_DISTANCE)))
+            closing = self._external_speed(d, a, w[:3], n) - self._external_speed(d, b, w[3:], n)
+            rows.append((n @ (J(b, w[3:]) - J(a, w[:3])), closing - GAIN * (dist - MIN_DISTANCE)))
         return rows
 
     def clearance(self, c):
@@ -308,6 +485,9 @@ class CollisionGuard:
         start = c.d.qpos[ids]
         delta = q - start
         radius = self.attached[side] @ abs(delta)
+        moving = self.movable[side]
+        ancestor = (self.attached[side][moving] > 0).astype(float)
+        total_arc = abs(delta).sum()
         d = self.probe
         d.qpos[:] = c.d.qpos
         d.mocap_pos[:] = c.d.mocap_pos
@@ -343,7 +523,24 @@ class CollisionGuard:
                 return
             u, width = stack.pop()
             evaluate(u)
-            if next(self._near(d, side, MIN_DISTANCE, radius * width), None) is not None:
+            sweep = radius * width
+            if total_arc * width < 0.5:
+                # Near a handle, elbow and wrist rates often cancel. Bound
+                # first-order displacement using the actual spatial twist.
+                # Each link offset's second derivative is bounded by its
+                # length times squared cumulative joint arc. The sum is at
+                # most total_arc * radius for the entire chain.
+                joints = group.arm.joint_ids
+                axes = delta[:, None] * d.xaxis[joints]
+                omega = ancestor @ axes
+                origin = ancestor @ np.cross(d.xanchor[joints], axes)
+                velocity = origin + np.cross(omega, d.geom_xpos[moving])
+                speed = np.linalg.norm(velocity, axis=1)
+                speed += np.linalg.norm(omega, axis=1) * self.m.geom_rbound[moving]
+                sweep[moving] = np.minimum(
+                    sweep[moving], speed * width + 0.5 * total_arc * radius[moving] * width**2
+                )
+            if next(self._near(d, side, MIN_DISTANCE, sweep), None) is not None:
                 if width < 1 / 1024:
                     raise ValueError("双臂或环境扫掠净空不足")
                 stack.extend(((u + width / 2, width / 2), (u - width / 2, width / 2)))
@@ -353,14 +550,24 @@ class CollisionGuard:
         """Certify the two physical hands, arm links and table independently
         of the loaded body's ownership. Only the payload may be shared.
         """
-        self._boxes(d)
-        a = self.gids[side]
-        b = np.r_[
-            self.gids["left" if side == "right" else "right"],
-            np.setdiff1d(self.scene, self.items[key]),
-            self.torso,
-        ]
-        first, second = np.repeat(a, len(b)), np.tile(b, len(a))
+        # Handoff probes have independent poses and require the full scene.
+        if self.fast and d is self.probe:
+            self._trunk(d, self.torso)
+            first, second = self.fast.handoff(self, side, key)
+        else:
+            self._boxes(d)
+            remote = self.scene[~self.local_scene]
+            self._update_boxes(d, remote, self.local[remote], self.size[remote])
+            a = self.gids[side]
+            # At each sampled pose cull remote furniture, vessels and mechanisms
+            # against the entire arm's envelope before forming the pair product.
+            lo = (self.mid[a] - self.ext[a]).min(axis=0) - 0.001
+            hi = (self.mid[a] + self.ext[a]).max(axis=0) + 0.001
+            b = np.flatnonzero(
+                ((self.mid + self.ext >= lo) & (self.mid - self.ext <= hi)).all(axis=1)
+            )
+            b = b[~np.isin(b, np.concatenate((a, self.items[key])))]
+            first, second = np.repeat(a, len(b)), np.tile(b, len(a))
         for ix in self._candidates(first, second, 0.001):
             g, h = first[ix], second[ix]
             dist = self._distance(d, g, h, 0.05)

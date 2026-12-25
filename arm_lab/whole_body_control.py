@@ -32,6 +32,8 @@ class WholeBodyController:
     def __init__(self, c):
         self.dt = c.m.opt.timestep
         self.groups = c.jmap.arms
+        roots = c.m.body_rootid
+        self.on_robot = np.isin(roots, [roots[group.wrist_body] for group in self.groups.values()])
         self.sites = {s: c.d.site(a.tcp_site) for s, a in self.groups.items()}
         self.indices = np.hstack([self.groups[s].arm.qvel for s in COLS])
         self.motors = np.hstack([self.groups[s].arm.ctrl for s in COLS])
@@ -41,12 +43,22 @@ class WholeBodyController:
         self.velocity = np.zeros(19)
         self.acceleration = np.zeros(19)
         self.reg = np.eye(6) * 0.00012
+        self.feed = np.empty(6)
+        self.error = np.empty(6)
+        self.rhs = np.empty((2, 6))
+        self.solved = np.empty((2, 6))
+        self.desired = np.zeros(19)
+        self.enabled = np.zeros(19, bool)
+        self.target_rotation = {}
         self.previous = {}
         self.rest = {}
         self.lag = {
             s: -c.m.actuator_biasprm[g.arm.ctrl, 2] / c.m.actuator_gainprm[g.arm.ctrl, 0] + self.dt
             for s, g in self.groups.items()
         }
+        from control_fast import FastWBC
+
+        self.fast = FastWBC(c, self) if c.fast else None
         self.mirror_x = (c.m.body("r1").pos[0] + c.m.body("aux_r1").pos[0]) * 1000
         self._axes(c)
 
@@ -114,7 +126,9 @@ class WholeBodyController:
         return J
 
     def _point(self, c, body, point):
-        if body == 0:
+        # Passive joints, world geometry and free bodies have no columns
+        # in the 19 commanded DOFs. Their velocity enters the barrier RHS.
+        if not self.on_robot[body]:
             return np.zeros((3, 19))
         J = self._columns(point)[:3]
         mj.mj_jac(c.m, c.d, self.raw[:3], None, point, body)
@@ -127,7 +141,10 @@ class WholeBodyController:
         J = self._site_jac(c, side)
         A = J[:, COLS[side]]
         xyz = target[:3] * 0.001
-        R = _orientation(target[3:]) @ HOME[side]
+        angles = target[3:].tobytes()
+        if side not in self.target_rotation or self.target_rotation[side][0] != angles:
+            self.target_rotation[side] = angles, _orientation(target[3:]) @ HOME[side]
+        R = self.target_rotation[side][1]
         ctrl = c.d.ctrl[group.ctrl]
         if side not in self.previous:
             self.rest[side] = ctrl.copy()
@@ -136,9 +153,9 @@ class WholeBodyController:
             last, old = self.previous[side]
         self.previous[side] = xyz, R
         # Differences between successive reference rotations retain multi-turn paths.
-        feed = np.empty(6)
+        feed = self.feed
         feed[:3] = xyz - last
-        feed[3:] = angular_error(R, old)
+        feed[3:] = 0.0 if R is old else angular_error(R, old)
         if (
             feed[:3] @ feed[:3] > (self.dt * 1.1) ** 2
             or feed[3:] @ feed[3:] > (self.dt * self.vmax) ** 2
@@ -147,7 +164,7 @@ class WholeBodyController:
             # Use feedback alone for this sample, retaining joint continuity.
             feed.fill(0.0)
             last, old = xyz, R
-        error = np.empty(6)
+        error = self.error
         error[:3] = last - site.xpos
         error[3:] = angular_error(old, site.xmat.reshape(3, 3))
         # Servo lag is already accounted for by the integrated position command.
@@ -156,10 +173,15 @@ class WholeBodyController:
         posture = 0.1 * np.clip(self.rest[side] - ctrl, -0.45, 0.45)
         # Position actuators apply kp*(reference-q) - kv*qdot. Lead the
         # feed-forward displacement by kv/kp while preserving feedback damping.
-        rhs = np.empty((6, 2))
-        rhs[:, 0] = command
-        rhs[:, 1] = 38 * error - A @ posture
-        rates = A.T @ np.linalg.solve(A @ A.T + self.reg, rhs)
+        rhs = self.rhs
+        rhs[0] = command
+        rhs[1] = 38 * error - A @ posture
+        # The damped Gram matrix is SPD. Factor once for both RHS.
+        factor = A @ A.T + self.reg
+        mj.mju_cholFactor(factor, 0.0)
+        mj.mju_cholSolve(self.solved[0], factor, rhs[0])
+        mj.mju_cholSolve(self.solved[1], factor, rhs[1])
+        rates = A.T @ self.solved.T
         return posture + rates[:, 0] * (1.0 + 38 * self.lag[side]) + rates[:, 1]
 
     def step(self, c, targets, previous_axes):
@@ -169,10 +191,14 @@ class WholeBodyController:
         if not targets:
             return
         self._axes(c)
+        if self.fast:
+            return self.fast.run(self, c, targets, previous_axes)
         dt = self.dt
-        desired = np.zeros(19)
+        desired = self.desired
+        desired.fill(0)
         desired[:5] = (c.body_axes[:5] - previous_axes[:5]) * AXIS_UNITS / dt
-        enabled = np.zeros(19, bool)
+        enabled = self.enabled
+        enabled.fill(False)
         for side, target in targets.items():
             desired[COLS[side]] = self._task(c, side, np.asarray(target), desired[:5])
             enabled[COLS[side]] = True

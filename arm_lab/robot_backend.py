@@ -90,8 +90,15 @@ class SimulationBackend:
             self.pipe = self.listener.accept()
             self.urgent = self.listener.accept()
             self.listener.close()
+            previous = []
             while True:
                 packet, events, replies = self.pipe.recv()
+                # Rehydrate before publishing. Never mutate a reader's previous frame.
+                rows = packet["objects"]
+                for i, row in enumerate(rows):
+                    if row is None:
+                        rows[i] = previous[i]
+                previous = rows
                 with self.cv:
                     self.packet = packet
                     self.events.extend(events)
@@ -209,6 +216,9 @@ class SimulationBackend:
 
     def commit_candidate(self, candidate):
         return self._send("commit", candidate)
+
+    def control_info(self):
+        return self._send("control_info")
 
     def metrics(self, clear=False):
         return self._send("metrics", clear)

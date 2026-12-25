@@ -1,0 +1,228 @@
+{
+  "cube": {
+    "name": "橙色校准块",
+    "kind": "free",
+    "bodies": [
+      "block"
+    ],
+    "joints": []
+  },
+  "jar": {
+    "name": "青色样品罐",
+    "kind": "free",
+    "bodies": [
+      "jar"
+    ],
+    "joints": []
+  },
+  "bottle": {
+    "name": "琥珀瓶",
+    "kind": "free",
+    "bodies": [
+      "bottle"
+    ],
+    "joints": []
+  },
+  "tracking_tray": {
+    "name": "跟踪空托盘",
+    "kind": "tray",
+    "bodies": [
+      "tracking_tray"
+    ],
+    "joints": [
+      "tray_x",
+      "tray_y"
+    ]
+  },
+  "marker": {
+    "name": "抽屉记号笔",
+    "kind": "free",
+    "bodies": [
+      "marker"
+    ],
+    "joints": []
+  },
+  "vial_0": {
+    "name": "样品小瓶 1",
+    "kind": "free",
+    "bodies": [
+      "vial_0"
+    ],
+    "joints": []
+  },
+  "vial_1": {
+    "name": "样品小瓶 2",
+    "kind": "free",
+    "bodies": [
+      "vial_1"
+    ],
+    "joints": []
+  },
+  "vial_2": {
+    "name": "样品小瓶 3",
+    "kind": "free",
+    "bodies": [
+      "vial_2"
+    ],
+    "joints": []
+  },
+  "vial_3": {
+    "name": "样品小瓶 4",
+    "kind": "free",
+    "bodies": [
+      "vial_3"
+    ],
+    "joints": []
+  },
+  "vial_4": {
+    "name": "样品小瓶 5",
+    "kind": "free",
+    "bodies": [
+      "vial_4"
+    ],
+    "joints": []
+  },
+  "vial_5": {
+    "name": "样品小瓶 6",
+    "kind": "free",
+    "bodies": [
+      "vial_5"
+    ],
+    "joints": []
+  },
+  "cup_6": {
+    "name": "开口烧杯 1",
+    "kind": "free",
+    "bodies": [
+      "cup_6"
+    ],
+    "joints": []
+  },
+  "cup_7": {
+    "name": "开口烧杯 2",
+    "kind": "free",
+    "bodies": [
+      "cup_7"
+    ],
+    "joints": []
+  },
+  "cylinder_8": {
+    "name": "量筒 1",
+    "kind": "free",
+    "bodies": [
+      "cylinder_8"
+    ],
+    "joints": []
+  },
+  "cylinder_9": {
+    "name": "量筒 2",
+    "kind": "free",
+    "bodies": [
+      "cylinder_9"
+    ],
+    "joints": []
+  },
+  "dish_10": {
+    "name": "培养皿",
+    "kind": "free",
+    "bodies": [
+      "dish_10"
+    ],
+    "joints": []
+  },
+  "mass_11": {
+    "name": "80 g 砝码",
+    "kind": "free",
+    "bodies": [
+      "mass_11"
+    ],
+    "joints": []
+  },
+  "mass_12": {
+    "name": "100 g 砝码",
+    "kind": "free",
+    "bodies": [
+      "mass_12"
+    ],
+    "joints": []
+  },
+  "cap_13": {
+    "name": "独立盖子",
+    "kind": "free",
+    "bodies": [
+      "cap_13"
+    ],
+    "joints": []
+  },
+  "rod_14": {
+    "name": "推杆",
+    "kind": "free",
+    "bodies": [
+      "rod_14"
+    ],
+    "joints": []
+  },
+  "fork_15": {
+    "name": "刚性叉形工具",
+    "kind": "free",
+    "bodies": [
+      "fork_15"
+    ],
+    "joints": []
+  },
+  "dry_bench_4_top": {
+    "name": "干燥台 4 号上抽屉",
+    "kind": "drawer",
+    "bodies": [
+      "dry_bench_4_top"
+    ],
+    "joints": [
+      "drawer_x"
+    ]
+  },
+  "oven_2_door": {
+    "name": "干燥柜铰链门",
+    "kind": "door",
+    "bodies": [
+      "oven_2_door"
+    ],
+    "joints": [
+      "door_z"
+    ]
+  },
+  "button": {
+    "name": "弹簧按钮",
+    "kind": "button",
+    "bodies": [
+      "button"
+    ],
+    "joints": [
+      "button_z"
+    ]
+  },
+  "dial": {
+    "name": "刻度旋钮",
+    "kind": "dial",
+    "bodies": [
+      "dial"
+    ],
+    "joints": [
+      "dial_z"
+    ]
+  },
+  "trolley": {
+    "name": "四轮台面转运车",
+    "kind": "trolley",
+    "bodies": [
+      "trolley",
+      "axle_0",
+      "axle_1"
+    ],
+    "joints": [
+      "travel",
+      "suspension",
+      "spin_0",
+      "spin_1"
+    ]
+  }
+}

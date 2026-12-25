@@ -300,6 +300,9 @@ class Execution:
                 gen.close()
         self.active = self._plan = self.measuring = None
         self.skills.arbiter.revoke_all()
+        for side, region in tuple(self.collision.allowed.items()):
+            if region.permission is not None:
+                self.collision.allow(self, side, None)
         self.skills.head = None
         self.skills.channels.clear()
         self.skills.interrupted_side = None
@@ -553,10 +556,12 @@ class Execution:
         }
 
     def packet(self):
+        from physical_render import PhysicalSceneSnapshot
         from skill_runtime import mounts
 
         links = self.robot_poses()
-        state = self.state()
+        grasp = self.grasp()
+        state = self.state(grasp=grasp)
         state["joint_motion"] = bool(np.any(np.abs(self.d.qvel[self.jmap.robot_dofs]) > 0.1))
         if self.dex.cube.active:
             state["cube_geometry"] = (self.dex.cube.coords.copy(), self.dex.cube.rot.copy())
@@ -572,7 +577,7 @@ class Execution:
             "sim_time_ns": round(self.d.time * 1e9),
             "scene_revision": self.scene_revision,
             "robot": state,
-            "grasp": self.grasp(),
+            "grasp": grasp,
             "execution": {
                 "state": self.phase,
                 "action_id": self.action_id,
@@ -594,9 +599,10 @@ class Execution:
                 "paused": self.paused,
                 "error": self.error,
             },
-            "objects": self.objects(),
+            "objects": self.objects(mechanisms=state["mechanisms"]),
             "measurements": state["results"],
             "poses": self.transforms(links),
+            "physical_scene": PhysicalSceneSnapshot.capture(self),
             "garment": self.shirt.positions.copy() if self.fabric else None,
             "visual": self.world.visual(),
             "obstacles": np.asarray(self.obstacles, float),

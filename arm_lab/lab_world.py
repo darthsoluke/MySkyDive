@@ -5,6 +5,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 import numpy as np
+from physical_world import CATALOG, STATION
 from scene import axes
 
 OPENING = {"door", "lid", "drawer", "blind", "sash", "slide"}
@@ -124,6 +125,18 @@ class SceneLayout:
 
 
 class LabWorld(SceneLayout):
+    physical = None
+
+    @staticmethod
+    def require_virtual(key):
+        if key in CATALOG:
+            raise ValueError(f"{key} 由 MuJoCo 驱动，不能使用虚拟道具操作")
+
+    def position(self, key):
+        if self.physical and key in CATALOG:
+            return self.physical.position(key)
+        return super().position(key)
+
     def visual(self):
         return {
             k: (o.base.copy(), o.angle, o.opened, o.power, o.liquid, o.dial, o.damage, o.detached)
@@ -132,6 +145,8 @@ class LabWorld(SceneLayout):
         }
 
     def actions(self, key):
+        if key in STATION:
+            return ["navigate"]
         if key == "tracking_tray":
             return ["navigate", "external_target"]
         o = self.objects[key]
@@ -204,6 +219,10 @@ class LabWorld(SceneLayout):
                 state=" · ".join(flags) or "就绪",
                 held=key == self.carried,
             )
+            if self.physical and key in CATALOG:
+                row["position_mm"] = self.position(key).round(2).tolist()
+                records.append(row)
+                continue
             if self.scene.groups[key] in self.scene.bounds:
                 row["position_mm"] = (
                     (self.position(key) + [0, 0, obj.height * 0.5]).round(1).tolist()
@@ -214,17 +233,20 @@ class LabWorld(SceneLayout):
         return records
 
     def detach(self, key):
+        self.require_virtual(key)
         o = self.objects[key]
         o.base = self.position(key)
         o.detached = True
         self.changed.add(key)
 
     def bind(self, key, tcp):
+        self.require_virtual(key)
         self.detach(key)
         self.carried = key
         self.bind_delta = self.objects[key].base - tcp
 
     def release(self, velocity):
+        self.require_virtual(self.carried)
         key = self.carried
         self.objects[key].velocity = np.asarray(velocity, float)
         self.moving.add(key)
@@ -252,7 +274,9 @@ class LabWorld(SceneLayout):
         # The extra props use finite cylindrical contact envelopes. Compute
         # current support-relative positions at the start of each manual sweep.
         self.push_targets = [
-            k for k in self.scene.props if not self.objects[k].damage and k != self.carried
+            k
+            for k in self.scene.props
+            if k not in CATALOG and not self.objects[k].damage and k != self.carried
         ]
         self.push_centers = np.array([self.position(k) for k in self.push_targets])
         self.push_radius = np.array([self.objects[k].width * 0.5 + 7.5 for k in self.push_targets])
@@ -261,6 +285,8 @@ class LabWorld(SceneLayout):
         self.previous_tips = cell.d.geom_xpos[self.tip_ids] * 1000
 
     def sweep(self, cell):
+        if not CATALOG.keys().isdisjoint(self.push_targets):
+            raise ValueError("真实物体不能使用虚拟扫掠")
         tips = cell.d.geom_xpos[self.tip_ids] * 1000
         delta = tips - self.previous_tips
         self.previous_tips = tips
@@ -307,12 +333,14 @@ class LabWorld(SceneLayout):
             self.sweep(cell)
 
         if self.carried:
+            self.require_virtual(self.carried)
             obj = self.objects[self.carried]
             obj.base = cell.tcp + self.bind_delta
             if cell.releasing and cell.gap > min(76.0, obj.width * 0.68) + 2:
                 self.release(cell.motion_state()["tcp_velocity_mm_s"])
         dt = cell.m.opt.timestep
         for key in tuple(self.moving):
+            self.require_virtual(key)
             o = self.objects[key]
             o.velocity[2] -= 9810 * dt
             o.base += o.velocity * dt
@@ -326,6 +354,10 @@ class LabWorld(SceneLayout):
                     o.velocity = None
 
     def animate(self, cell, key, action):
+        self.require_virtual(key)
+        return self._animate(cell, key, action)
+
+    def _animate(self, cell, key, action):
         o = self.objects[key]
         if action == "toggle" and "lift" in o.parts:
             action = "lower" if o.opened else "lift"

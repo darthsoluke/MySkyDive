@@ -222,7 +222,7 @@ class FreeMotion:
         self.skills.tick_head()
         self.skills.tick_arms(previous_axes)
         self.gripper.regulate()
-        if previous_rotation is self.shoulder_rotation:
+        if previous_shift is self.shift:
             mj.mj_step(self.m, self.d)
         else:
             self._moving_step(previous_shift, previous_rotation)
