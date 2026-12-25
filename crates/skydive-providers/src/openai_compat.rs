@@ -177,6 +177,11 @@ impl OpenAiCompatProvider {
         };
         if self.api_mode == OpenAiApiMode::Responses {
             body["store"] = json!(false);
+            if self.simulator_prompt.is_some() {
+                body["reasoning"] = json!({
+                    "effort": responses_reasoning_effort(&self.spec.model, self.simulator_effort)
+                });
+            }
         }
         if self.simulator_prompt.is_some() {
             match self.api_mode {
@@ -525,6 +530,31 @@ fn chat_request(
         body["thinking"] = json!({ "type": "disabled" });
         body["temperature"] = json!(0.1);
         body["max_tokens"] = json!(1024);
+    } else if vendor == ProviderVendor::Gemini {
+        // Official Gemini OpenAI-compat mapping: "low" works universally across Gemini 2.5, 3, and 4
+        // (Gemini 4 rejects "minimal" on chat/completions with HTTP 400).
+        let gemini_effort = match effort {
+            ReasoningEffort::None | ReasoningEffort::XLow | ReasoningEffort::Low => {
+                if model.starts_with("gemini-3") {
+                    "minimal"
+                } else {
+                    "low"
+                }
+            }
+            ReasoningEffort::Medium => "medium",
+            ReasoningEffort::High => "high",
+            ReasoningEffort::XHigh
+            | ReasoningEffort::TwoXHigh
+            | ReasoningEffort::ThreeXHigh
+            | ReasoningEffort::Max => {
+                if model.starts_with("gemini-4-neon") || model.starts_with("gemini-4-hydrogen") {
+                    "xhigh"
+                } else {
+                    "high"
+                }
+            }
+        };
+        body["reasoning_effort"] = json!(gemini_effort);
     }
 
     if matches!(
@@ -535,6 +565,25 @@ fn chat_request(
     }
 
     body
+}
+
+fn responses_reasoning_effort(model: &str, effort: ReasoningEffort) -> &'static str {
+    let lower = model.to_ascii_lowercase();
+    let supports_none = lower.starts_with("gpt-6")
+        || lower.starts_with("gpt-5.1")
+        || lower.starts_with("gpt-5.2")
+        || lower.starts_with("gpt-5.3")
+        || lower.starts_with("gpt-5.4");
+    match effort {
+        ReasoningEffort::None if supports_none => "none",
+        ReasoningEffort::None | ReasoningEffort::XLow | ReasoningEffort::Low => "low",
+        ReasoningEffort::Medium => "medium",
+        ReasoningEffort::High => "high",
+        ReasoningEffort::XHigh
+        | ReasoningEffort::TwoXHigh
+        | ReasoningEffort::ThreeXHigh
+        | ReasoningEffort::Max => "xhigh",
+    }
 }
 
 /// Builds an OpenAI Responses API JSON request payload.
@@ -1139,6 +1188,56 @@ mod tests {
         );
         assert_eq!(req["thinking"]["type"], "disabled");
         assert_eq!(req["stream"], true);
+    }
+
+    #[test]
+    fn gemini_and_openai_responses_propagate_fast_reasoning_effort() {
+        let input = ModelTurnInput::from_prompt("pick bottle");
+        let g = OpenAiCompatProvider::new(
+            ProviderSpec::new(ProviderVendor::Gemini, "gemini-4-neon"),
+            ProviderVendor::Gemini.default_base_url().unwrap(),
+            None,
+        )
+        .unwrap()
+        .with_simulator_prompt("LAB")
+        .with_simulator_effort(ReasoningEffort::None);
+        assert_eq!(g.build_request_body(&input)["reasoning_effort"], "low");
+        let g3 = OpenAiCompatProvider::new(
+            ProviderSpec::new(ProviderVendor::Gemini, "gemini-3-flash"),
+            ProviderVendor::Gemini.default_base_url().unwrap(),
+            None,
+        )
+        .unwrap()
+        .with_simulator_prompt("LAB")
+        .with_simulator_effort(ReasoningEffort::None);
+        assert_eq!(g3.build_request_body(&input)["reasoning_effort"], "minimal");
+        assert_eq!(
+            g.clone()
+                .with_simulator_effort(ReasoningEffort::Low)
+                .build_request_body(&input)["reasoning_effort"],
+            "low"
+        );
+        assert_eq!(
+            g.with_simulator_effort(ReasoningEffort::Max)
+                .build_request_body(&input)["reasoning_effort"],
+            "xhigh"
+        );
+
+        let o = OpenAiCompatProvider::new(
+            ProviderSpec::new(ProviderVendor::OpenAi, "gpt-6.1-terra"),
+            ProviderVendor::OpenAi.default_base_url().unwrap(),
+            None,
+        )
+        .unwrap()
+        .with_api_mode(OpenAiApiMode::Responses)
+        .with_simulator_prompt("LAB")
+        .with_simulator_effort(ReasoningEffort::None);
+        assert_eq!(o.build_request_body(&input)["reasoning"]["effort"], "none");
+        assert_eq!(
+            o.with_simulator_effort(ReasoningEffort::Low)
+                .build_request_body(&input)["reasoning"]["effort"],
+            "low"
+        );
     }
 
     #[test]

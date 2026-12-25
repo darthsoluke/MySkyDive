@@ -79,14 +79,38 @@ class Coordinator:
         self.spec = None
         self.staged = False
 
-    def live_primitive(self,frame,action,live_id):
-        if frame.robot["busy"] or frame.execution.paused:
+    def live_primitive(self, frame, action, live_id, *, preempt=False):
+        if frame.execution.paused:
             raise ValueError("请先暂停当前动作并重新观察")
-        epoch=max(frame.epoch,self.epoch)+1
-        guard=(frame.session_id,frame.epoch,frame.execution.action_id,frame.grasp.revision,frame.robot["mechanism_revision"],frame.robot["drawer_inspected"])
-        cmd=ExecutionCommand((action,),epoch,live_id,frame.execution.action_id+1,live_guard=guard)
-        result=self.backend.submit(cmd)
-        if not result.accepted:raise ValueError(result.reason)
+        if frame.robot["busy"]:
+            if not preempt:
+                raise ValueError("请先暂停当前动作并重新观察")
+            halt_epoch = max(frame.epoch, self.epoch) + 1
+            self.backend.request_halt(HaltRequest(halt_epoch, HaltReason.PREEMPT))
+            deadline = time.monotonic() + 0.35
+            while time.monotonic() < deadline:
+                frame = self.backend.latest()
+                if not frame.robot["busy"]:
+                    break
+                time.sleep(0.005)
+            frame = self.backend.latest()
+            if frame.robot["busy"]:
+                raise ValueError("正在制动旧动作，请稍候")
+        epoch = max(frame.epoch, self.epoch) + 1
+        guard = (
+            frame.session_id,
+            frame.epoch,
+            frame.execution.action_id,
+            frame.grasp.revision,
+            frame.robot["mechanism_revision"],
+            frame.robot["drawer_inspected"],
+        )
+        cmd = ExecutionCommand(
+            (action,), epoch, live_id, frame.execution.action_id + 1, live_guard=guard
+        )
+        result = self.backend.submit(cmd)
+        if not result.accepted:
+            raise ValueError(result.reason)
         return self.live_correction(epoch)
 
     def live_correction(self,epoch=None):

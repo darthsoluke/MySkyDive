@@ -124,6 +124,7 @@ struct Bridge {
     incoming: mpsc::Receiver<Value>,
     job: tokio::task::JoinHandle<()>,
     last_audio: Instant,
+    interactions: bool,
     duplex: bool,
     stream: Value,
     played: u64,
@@ -176,6 +177,7 @@ impl Bridge {
             incoming,
             job,
             last_audio: Instant::now(),
+            interactions: matches!(model, "gemini-live-1" | "gemini-live-duplex-1"),
             duplex: model == "gemini-live-duplex-1",
             stream: Value::Null,
             played: 0,
@@ -206,7 +208,6 @@ impl Bridge {
         let mut pcm = self.device.as_ref().map(|d| d.drain()).unwrap_or_default();
         if pcm.is_empty()
             && self.duplex
-            && (self.device.is_some() || self.pipe)
             && self.last_audio.elapsed() >= Duration::from_millis(200)
         {
             pcm.resize(6400, 0)
@@ -243,7 +244,7 @@ impl Bridge {
                     self.registry.cancel(v["call_id"].as_str().unwrap());
                     return self.send(json!({"op":"live_tool_result","call_id":v["call_id"],"name":v["name"],"result":{"accepted":false,"reason":"waiting for robot state"}}));
                 }
-                if (!accepted || (v["name"] != "observe" && !self.duplex)) && !self.send(ack) {
+                if (!accepted || (v["name"] != "observe" && !self.interactions)) && !self.send(ack) {
                     return false;
                 }
                 if !accepted {
@@ -356,7 +357,7 @@ impl Bridge {
                 return self.send(v);
             }
             "live_tool_result" if self.registry.finish(&v, &self.state) => {
-                if self.duplex || v["name"] == "observe" {
+                if self.interactions || v["name"] == "observe" {
                     v["result"]["context_version"] = self.state["context_version"].clone();
                     return self.send(v);
                 }

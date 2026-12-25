@@ -25,8 +25,8 @@ def _run_plan(cell: WetCell, actions: list[dict], max_ticks: int = 8000):
 
 
 class FullDuplexBimanualTests(unittest.TestCase):
-    def test_1_cli_capability_matrix_25_tools_and_gemini_live_1(self):
-        """Verify 11/13/19/21 backward compatibility + 25 tools with duplex_control + gemini-live-1."""
+    def test_1_cli_capability_matrix_26_tools_and_gemini_live_1(self):
+        """Verify 11/13/19/21 backward compatibility + 26 tools with duplex_control + gemini-live-1."""
         p_default, p_full = run(
             {"op": "live_providers"},
             {
@@ -36,8 +36,8 @@ class FullDuplexBimanualTests(unittest.TestCase):
         )
         self.assertIn("gemini-live-1", p_default["models"])
         self.assertEqual(len(p_default["tools"]), 11)
-        self.assertEqual(len(p_full["tools"]), 25)
-        for tool in ("grip", "dual_reach", "bimanual_move", "locomote"):
+        self.assertEqual(len(p_full["tools"]), 26)
+        for tool in ("grip", "dual_reach", "bimanual_move", "locomote", "manipulate"):
             self.assertIn(tool, p_full["tools"])
 
         # Verify System 2 CLI accepts dual_reach + hand_posture + bimanual_move plan.
@@ -171,6 +171,76 @@ class FullDuplexBimanualTests(unittest.TestCase):
                 self.assertIn("left_tcp_mm", r)
 
             # Both arm channels must be active simultaneously!
+            now = b.latest()
+            self.assertIn("left", now.robot["arm_channels"])
+            self.assertIn("right", now.robot["arm_channels"])
+
+    def test_4_direct_manipulate_without_request_plan_and_barge_in_preempt(self):
+        """Full-duplex manipulate runs pick/transfer directly with zero request_plan calls and preempts mid-motion."""
+        with SimulationBackend() as b:
+            plan_fn = Mock()
+            ctx = LiveContext(b, Coordinator(b, Mock(), Mock(), Mock()), plan_fn, Mock())
+            ctx.connect(1, ["bimanual", "physical_ops", "duplex_control"])
+            ctx.publish(b.latest())
+
+            # Context must expose bench_objects so Live model knows exact IDs on frame 0.
+            obs = ctx.describe(b.latest())
+            self.assertIn("bottle", obs["bench_objects"])
+            self.assertIn("station_c", obs["bench_objects"])
+
+            # Direct pick bottle via manipulate (ZERO slow request_plan calls!).
+            res1 = ctx.dispatch(
+                dict(
+                    ctx.header(),
+                    call_id="man-1",
+                    name="manipulate",
+                    arguments={"op": "pick", "object": "bottle"},
+                )
+            )
+            self.assertTrue(res1["accepted"], res1)
+            self.assertEqual(res1["op"], "pick")
+            plan_fn.assert_not_called()
+
+            # Immediate mid-motion barge-in preempts cleanly without busy error!
+            # Also verify manipulate(op="place", target="station_c") normalizes to transfer!
+            ctx.publish(b.latest())
+            res2 = ctx.dispatch(
+                dict(
+                    ctx.header(),
+                    call_id="man-2",
+                    name="manipulate",
+                    arguments={"op": "place", "object": "jar", "target": "station_c"},
+                )
+            )
+            self.assertTrue(res2["accepted"], res2)
+            self.assertEqual(res2["op"], "transfer")
+            plan_fn.assert_not_called()
+
+    def test_5_idle_parallel_amend_promotes_to_concurrent_dual_arm_reach(self):
+        """When idle in duplex_control mode, parallel left+right amend(delta_position_mm) launches both arms."""
+        with SimulationBackend() as b:
+            ctx = LiveContext(b, Coordinator(b, Mock(), Mock(), Mock()), Mock(), Mock())
+            ctx.connect(1, ["bimanual", "physical_ops", "duplex_control"])
+            ctx.publish(b.latest())
+            snap = ctx.header()
+            r_l = ctx.dispatch(
+                dict(
+                    snap,
+                    call_id="am-l",
+                    name="amend",
+                    arguments={"arm": "left", "delta_position_mm": [0, 0, 50]},
+                )
+            )
+            r_r = ctx.dispatch(
+                dict(
+                    snap,
+                    call_id="am-r",
+                    name="amend",
+                    arguments={"arm": "right", "delta_position_mm": [0, 0, 50]},
+                )
+            )
+            self.assertTrue(r_l["accepted"], r_l)
+            self.assertTrue(r_r["accepted"], r_r)
             now = b.latest()
             self.assertIn("left", now.robot["arm_channels"])
             self.assertIn("right", now.robot["arm_channels"])

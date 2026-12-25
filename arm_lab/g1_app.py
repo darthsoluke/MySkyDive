@@ -149,6 +149,7 @@ class Lab(QMainWindow):
         self.history = []
         self.results_seen = 0
         self.live = None
+        self._pending_live_text = None
         self.build_ui()
         self.coordinator = Coordinator(
             self.cell, self.planner, self.trace.add, self.tracks.set_plan
@@ -364,6 +365,7 @@ class Lab(QMainWindow):
             self.live_correction(self.coordinator.live_correction())
 
     def close_live(self):
+        self._pending_live_text = None
         live, self.live = self.live, None
         if live:
             live.done.set()
@@ -430,6 +432,14 @@ class Lab(QMainWindow):
                     + (" · 双臂全双工" if ctx.duplex_control else (" · 双臂" if ctx.bimanual else "")),
                 )
                 self.publish_live()
+                if self._pending_live_text:
+                    queued, self._pending_live_text = self._pending_live_text, None
+                    if live.send_text(queued):
+                        self.trace.add("全双工直发", queued)
+                        self.signal.push(queued)
+                        self.status("全双工直控中（秒级响应）…")
+                else:
+                    self.status("全双工已就绪（直接说话或打字，秒级直控）")
         elif kind == "context_rejected":
             self.trace.add("拒绝", "上下文已过期")
         elif kind == "reconnecting":
@@ -457,7 +467,14 @@ class Lab(QMainWindow):
                 return
             try:
                 result = ctx.dispatch(msg, live.sensor.observation if live.sensor else None)
-                self.trace.add("实时纠偏", msg["name"] + "  " + result.get("text", ""))
+                if msg["name"] == "request_plan":
+                    self.trace.add("深度规划", result.get("text", ""))
+                else:
+                    detail = result.get("text") or (
+                        f"{result.get('op', '')} {result.get('object', '')}".strip()
+                    )
+                    self.trace.add("全双工直控", (msg["name"] + "  " + detail).strip())
+                    self.status(f"全双工直控 · {msg['name']}" + (f" ({detail})" if detail else ""))
             except (KeyError, ValueError, TypeError, OverflowError) as exc:
                 result = {"accepted": False, "reason": str(exc)}
                 self.trace.add("拒绝", msg["name"] + "  " + str(exc))
@@ -821,14 +838,26 @@ class Lab(QMainWindow):
             return
         if not text:
             return
-        if self.live and self.live.online.is_set():
-            self.publish_live()
-            if self.live.send_text(text):
-                self.prompt.clear()
-                self.trace.add("全双工直发", text)
-                self.signal.push(text)
-                self.status("全双工实时响应中…")
+        if self.voice.isChecked() and self.live:
+            if self.live.model == "gemini-live-duplex-1":
+                self.status(
+                    "Duplex 1 仅支持语音+视觉直控；打字秒级全双工请切到「Gemini Live 1」",
+                    True,
+                )
                 return
+            if self.live.online.is_set() and self.live.context.connected:
+                self.publish_live()
+                if self.live.send_text(text):
+                    self.prompt.clear()
+                    self.trace.add("全双工直发", text)
+                    self.signal.push(text)
+                    self.status("全双工直控中（秒级响应）…")
+                    return
+            self._pending_live_text = text
+            self.prompt.clear()
+            self.trace.add("全双工排队", text)
+            self.status("全双工正在握手（约 1 秒），就绪后立即直发…")
+            return
         if not self.profiles:
             self.status("正在读取模型配置，请稍候。")
             return

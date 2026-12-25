@@ -41,7 +41,7 @@ def check(window, bin_dir):
         "move",
         "handoff",
     }
-    assert len(full_duplex["tools"]) == 25
+    assert len(full_duplex["tools"]) == 26
     import cv2
 
     sample = np.zeros((12, 24, 3), "u1")

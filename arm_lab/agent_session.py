@@ -157,6 +157,7 @@ class Session:
             "objects": objects,
             "state": state,
             "previous": history[-6:],
+            "effort": "low" if state["dex"]["mode"] else "none",
             "width": image.width,
             "height": image.height,
             "jpeg": base64.b64encode(buf.getvalue()).decode("ascii"),

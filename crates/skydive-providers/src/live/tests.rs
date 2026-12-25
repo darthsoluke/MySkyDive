@@ -306,13 +306,15 @@ async fn physical_models() {
 }
 
 #[tokio::test]
-async fn full_duplex_control_25_tools_and_v1_barge_in() {
+async fn full_duplex_control_26_tools_and_v1_barge_in() {
     let caps = Capabilities {
         bimanual: true,
         physical_ops: true,
         duplex_control: true,
     };
-    assert_eq!(caps.names().len(), 25);
+    assert_eq!(caps.names().len(), 26);
+    assert!(caps.policy().contains("NEVER call request_plan"));
+    assert!(!caps.policy().contains("Ask request_plan"));
     assert!(caps.permits(
         "dual_reach",
         &json!({"context_version":1,"left_x":300,"left_y":-100,"left_z":160,"right_x":-100,"right_y":-100,"right_z":160,"allow_contact":true,"limit_n":20})
@@ -328,6 +330,26 @@ async fn full_duplex_control_25_tools_and_v1_barge_in() {
     assert!(caps.permits(
         "locomote",
         &json!({"context_version":1,"forward":300,"turn":15})
+    ));
+    assert!(caps.permits(
+        "manipulate",
+        &json!({"context_version":1,"op":"transfer","object":"bottle","target":"station_c"})
+    ));
+    assert!(caps.permits(
+        "manipulate",
+        &json!({"context_version":1,"op":"pick","object":"jar","arm":"left","strategy":"power"})
+    ));
+    assert!(!caps.permits(
+        "manipulate",
+        &json!({"context_version":1,"op":"transfer","object":"bottle"})
+    ));
+    assert!(!caps.permits(
+        "manipulate",
+        &json!({"context_version":1,"op":"invalid_op","object":"bottle"})
+    ));
+    assert!(caps.permits(
+        "manipulate",
+        &json!({"context_version":1,"op":"transfer","object":"bottle","target":"station_c","arm":"right"})
     ));
     assert!(!caps.permits("grip", &json!({"context_version":1,"arm":"left"})));
     let text_barge = gemini_duplex::encode_v1(&json!({"op":"live_text","text":"左手停下右手继续"}));

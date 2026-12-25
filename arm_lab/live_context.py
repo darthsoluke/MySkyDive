@@ -124,7 +124,35 @@ DUPLEX_FIELDS = {
         "waist",
         "duration",
     },
+    "manipulate": {
+        "op",
+        "object",
+        "target",
+        "arm",
+        "strategy",
+        "part",
+        "x",
+        "y",
+        "z",
+        "direction",
+        "speed",
+    },
 }
+MANIPULATE_OPS = frozenset(
+    (
+        "pick",
+        "place",
+        "transfer",
+        "return",
+        "weigh",
+        "optical",
+        "throw",
+        "drop",
+        "inspect",
+        "fold",
+        "unfold",
+    )
+)
 CONCURRENT_SAFE_OPS = frozenset(
     (
         "observe",
@@ -135,6 +163,7 @@ CONCURRENT_SAFE_OPS = frozenset(
         "grip",
         "bimanual_move",
         "locomote",
+        "manipulate",
         "amend",
         "slow",
         "hold",
@@ -259,6 +288,7 @@ class LiveContext:
 
     def _live_telemetry(self, f):
         out = {
+            "status": "executing",
             "tcp_mm": thaw(f.robot.get("tcp_mm")),
             "held": f.grasp.object_id,
             "busy": bool(f.robot.get("busy")),
@@ -306,6 +336,29 @@ class LiveContext:
                             val = [item for item in val if item != {} and item is not None]
                     info[field] = val
             info["error"] = f.execution.error
+        if self.duplex_control:
+            hidden = hidden_ids(f.robot, f.objects)
+            info["body_mm"] = thaw(f.robot.get("body"))
+            bench = {}
+            for row in f.objects:
+                oid = row.get("id")
+                if not oid or oid in hidden:
+                    continue
+                if (
+                    row.get("role") in ("movable", "target", "cloth")
+                    or oid in ("scale", "spectrometer", "bin")
+                    or row.get("physical")
+                ):
+                    entry = {"name": row.get("name"), "role": row.get("role")}
+                    if row.get("state") and row.get("state") != "就绪":
+                        entry["state"] = row["state"]
+                    if (
+                        self.perception_mode != PerceptionMode.SIM_VISION
+                        and "position_mm" in row
+                    ):
+                        entry["pos_mm"] = [round(float(v), 1) for v in row["position_mm"]]
+                    bench[oid] = entry
+            info["bench_objects"] = bench
 
         if self.perception_mode == PerceptionMode.SIM_VISION:
             info["perception_mode"] = "SIM_VISION"
@@ -382,7 +435,10 @@ class LiveContext:
             if hard_mismatch:
                 raise ValueError("机器人状态已变化")
         if self.duplex_control and name in DUPLEX_FIELDS:
-            if not isinstance(args, dict) or not args.keys() <= DUPLEX_FIELDS[name]:
+            if not isinstance(args, dict):
+                raise ValueError("双工工具参数无效")
+            args = {k: v for k, v in args.items() if v is not None}
+            if not args.keys() <= DUPLEX_FIELDS[name]:
                 raise ValueError("双工工具参数无效")
             if f.execution.paused:
                 raise ValueError("已暂停")
@@ -408,7 +464,9 @@ class LiveContext:
                 now = self.backend.latest()
                 return {"accepted": True, "arm": side, **self._live_telemetry(now)}
             if name in ("dual_reach", "bimanual_move"):
-                epoch = self.coordinator.live_primitive(f, dict(args, op=name), self.live_id)
+                epoch = self.coordinator.live_primitive(
+                    f, dict(args, op=name), self.live_id, preempt=True
+                )
                 self.corrected(epoch)
                 now = self.backend.latest()
                 self.owned = (now.epoch, now.execution.action_id)
@@ -424,11 +482,56 @@ class LiveContext:
                     act = {"op": "drive", **{k: v for k, v in args.items() if k in ("forward", "right", "turn", "x", "y", "yaw")}}
                 else:
                     act = {"op": "body", **{k: v for k, v in args.items() if k in ("lift", "waist", "duration")}}
-                epoch = self.coordinator.live_primitive(f, act, self.live_id)
+                epoch = self.coordinator.live_primitive(f, act, self.live_id, preempt=True)
                 self.corrected(epoch)
                 now = self.backend.latest()
                 self.owned = (now.epoch, now.execution.action_id)
                 return {"accepted": True, **self._live_telemetry(now)}
+            if name == "manipulate":
+                sub_op = args.get("op")
+                obj = args.get("object")
+                if sub_op not in MANIPULATE_OPS or not isinstance(obj, str) or not obj:
+                    raise ValueError("双工操作参数无效")
+                hidden = hidden_ids(f.robot, f.objects)
+                target = args.get("target")
+                if obj in hidden or target in hidden:
+                    raise ValueError("需要打开并观察抽屉")
+                act = {"op": sub_op, "object": obj}
+                if sub_op == "place" and isinstance(target, str) and target and "x" not in args and "y" not in args:
+                    sub_op = "transfer"
+                    act = {"op": "transfer", "object": obj, "target": target}
+                elif sub_op == "transfer":
+                    if not isinstance(target, str) or not target:
+                        raise ValueError("transfer 需要指定 target")
+                    act["target"] = target
+                elif sub_op == "pick":
+                    if "arm" in args:
+                        if args["arm"] not in ("left", "right"):
+                            raise ValueError("手臂无效")
+                        act["arm"] = args["arm"]
+                    if "strategy" in args:
+                        act["strategy"] = args["strategy"]
+                elif sub_op == "fold" and "part" in args:
+                    act["part"] = args["part"]
+                elif sub_op == "place":
+                    for axis in ("x", "y", "z"):
+                        if axis in args:
+                            act[axis] = args[axis]
+                elif sub_op == "throw":
+                    if "direction" in args:
+                        act["direction"] = args["direction"]
+                    if "speed" in args:
+                        act["speed"] = args["speed"]
+                epoch = self.coordinator.live_primitive(f, act, self.live_id, preempt=True)
+                self.corrected(epoch)
+                now = self.backend.latest()
+                self.owned = (now.epoch, now.execution.action_id)
+                return {
+                    "accepted": True,
+                    "op": sub_op,
+                    "object": obj,
+                    **self._live_telemetry(now),
+                }
         fields = BIMANUAL_FIELDS if self.bimanual else FIELDS
         if self.physical_ops and name in PHYSICAL_FIELDS:
             if not isinstance(args, dict) or not args.keys() <= PHYSICAL_FIELDS[name] | {
@@ -523,6 +626,25 @@ class LiveContext:
         if f.execution.paused:
             raise ValueError("已暂停")
         action = dict(args, op="cancel" if name == "cancel_action" else name)
+        if (
+            self.duplex_control
+            and name == "amend"
+            and isinstance(args.get("delta_position_mm"), (list, tuple))
+            and len(args["delta_position_mm"]) == 3
+        ):
+            side = args.get("arm", "right")
+            channels = set(f.robot.get("arm_channels") or ())
+            if side not in channels and not f.robot.get("busy"):
+                base_tcp = f.robot.get("left_tcp_mm" if side == "left" else "tcp_mm")
+                if base_tcp is not None:
+                    dx, dy, dz = (float(v) for v in args["delta_position_mm"])
+                    action = {
+                        "op": "reach",
+                        "arm": side,
+                        "x": float(base_tcp[0]) + dx,
+                        "y": float(base_tcp[1]) + dy,
+                        "z": float(base_tcp[2]) + dz,
+                    }
         if name in ("track", "request_release"):
             if args.get("target_id", "tracking_tray") != "tracking_tray":
                 raise ValueError("仅允许跟踪空托盘")

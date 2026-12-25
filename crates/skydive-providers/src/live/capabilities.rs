@@ -19,7 +19,13 @@ pub struct Capabilities {
     pub physical_ops: bool,
     pub duplex_control: bool,
 }
-pub const DUPLEX_TOOLS: [&str; 4] = ["grip", "dual_reach", "bimanual_move", "locomote"];
+pub const DUPLEX_TOOLS: [&str; 5] = [
+    "grip",
+    "dual_reach",
+    "bimanual_move",
+    "locomote",
+    "manipulate",
+];
 pub const PHYSICAL: [&str; 8] = [
     "approach_contact",
     "compliant_move",
@@ -289,6 +295,63 @@ pub fn valid_duplex_tool(name: &str, args: &Value) -> bool {
                     _ => false,
                 })
         }
+        "manipulate" => {
+            let Some(op) = map.get("op").and_then(Value::as_str) else {
+                return false;
+            };
+            let op_ok = matches!(
+                op,
+                "pick"
+                    | "place"
+                    | "transfer"
+                    | "return"
+                    | "weigh"
+                    | "optical"
+                    | "throw"
+                    | "drop"
+                    | "inspect"
+                    | "fold"
+                    | "unfold"
+            );
+            let has_obj = map
+                .get("object")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty());
+            let target_ok = if op == "transfer" {
+                map.get("target")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+            } else {
+                map.get("target").is_none_or(|v| v.is_null() || v.as_str().is_some())
+            };
+            op_ok
+                && has_obj
+                && target_ok
+                && map.iter().all(|(k, v)| {
+                    if v.is_null() {
+                        return !matches!(k.as_str(), "context_version" | "op" | "object");
+                    }
+                    match k.as_str() {
+                        "context_version" => v.is_u64(),
+                        "op" => v.is_string(),
+                        "object" | "target" => v.as_str().is_some_and(|s| !s.is_empty()),
+                        "arm" => matches!(v.as_str(), Some("left" | "right")),
+                        "strategy" => matches!(
+                            v.as_str(),
+                            Some("wrap" | "power" | "tripod" | "precision")
+                        ),
+                        "part" => matches!(v.as_str(), Some("all" | "left" | "right" | "bottom")),
+                        "x" | "y" | "z" => {
+                            v.as_f64().is_some_and(|n| n.is_finite() && n.abs() <= 5000.0)
+                        }
+                        "direction" => vec3(v, true),
+                        "speed" => v
+                            .as_f64()
+                            .is_some_and(|s| s.is_finite() && (100.0..=5000.0).contains(&s)),
+                        _ => false,
+                    }
+                })
+        }
         _ => false,
     }
 }
@@ -322,15 +385,32 @@ impl Capabilities {
         tools
     }
     pub fn policy(self) -> String {
+        if self.duplex_control {
+            return concat!(
+                "You are the real-time full-duplex embodied controller for the simulated G1 humanoid robot. ",
+                "Operate the simulated robot only on user orders and act IMMEDIATELY with direct tools—NEVER call request_plan for normal manipulation, picking, placing, transferring, weighing, optical measuring, wrist rotation, drawer/door opening, or dual-arm tasks. ",
+                "Use observe(context_version=0) if needed to read current context_version, then echo that integer in each call. ",
+                "Units: mm in table coordinates, degrees, seconds, Newtons, speed_scale 0.1..1. ",
+                "gaze moves the robot head only. track follows tracking_tray. request_release asks the local support guard. ",
+                "Direct fast tools you own: ",
+                "1) manipulate(op=pick|place|transfer|return|weigh|optical|throw|drop|inspect|fold|unfold, object, target?, arm?, strategy?, x?, y?, z?) executes bench and free-body tasks immediately (pick/transfer/weigh/optical/return/throw/drop/fold/inspect) using exact IDs from bench_objects or visible_objects (e.g. bottle, jar, cube, station_a, station_b, station_c, shirt, marker, dry_bench_4_top). ",
+                "2) dual_reach(left_x,left_y,left_z,right_x,right_y,right_z, ..., allow_contact?, limit_n?) moves both arms simultaneously in one call. ",
+                "3) reach / move(arm=left|right, x, y, z, roll?, pitch?, yaw?, duration?, allow_contact?, limit_n?) moves one arm; for in-place wrist rotation while holding an object, keep current tcp_mm x/y/z and pass continuous yaw (e.g. yaw=720 for two turns) instead of changing hand finger mode. ",
+                "4) grip(arm=left|right, gap or posture=open|relaxed|pinch|hook|poke|palm_push|power_wrap|tripod, strength?, duration?) controls either 22-DoF hand directly. ",
+                "5) bimanual_move(direction or left_direction/right_direction, distance_mm, squeeze_n?) runs synchronized two-handed carry or stabilize-and-pull. ",
+                "6) locomote(object or forward/right/turn or x/y/yaw/lift/waist) moves G1 anywhere in the room. ",
+                "7) handoff(object, from, to) transfers a held bottle, jar or cube between left and right hands (never fake handoff with open/drop). ",
+                "8) Physical tools (slide, rotate, insert, support, tool_use, approach_contact, compliant_move, apply_wrench) operate drawers, oven doors, buttons, dials, trolleys, and arbitrary room objects by real contact; open dry_bench_4_top with slide then call manipulate(op=inspect, object=dry_bench_4_top) before picking hidden interior items. ",
+                "You may fire concurrent left+right arm or hand tool calls back-to-back without waiting. Read live tcp_mm, left_tcp_mm, held, and active_contacts returned in every tool result and adapt immediately. Never infer completion from acceptance. Keep verbal replies ultra-brief (one short sentence in the user's language) and execute tools right away."
+            )
+            .to_owned();
+        }
         let mut text = POLICY.to_owned();
         if self.bimanual {
             text.push_str(" Use arm left or right to operate one side. Default reach and move use right. Use handoff(object,from,to) for a held bottle, jar or cube. Check owners and transfer phase with observe. Never issue open or release to simulate a handoff. Wait for independent support before requesting further actions.");
         }
         if self.physical_ops {
             text.push_str(" Use physical tools on observed IDs, or call object-free approach_contact, compliant_move, apply_wrench with a 3D direction and arm (left or right), or reach/move with allow_contact and limit_n to physically probe and manipulate room objects. slide opens or closes the drawer. Ask request_plan to inspect an open drawer before identifying contents, and for pick or place. Use observe to inspect nearby_geometry, active_contacts, stroke, angle and failure stage. Never infer success from acceptance.");
-        }
-        if self.duplex_control {
-            text.push_str(" You have direct ultra-fast full-duplex control of BOTH arms, hands, and base without waiting for request_plan: use dual_reach to move left and right arms simultaneously in one call (supports allow_contact and limit_n), grip(arm, gap or posture=open|relaxed|pinch|hook|poke|palm_push|power_wrap|tripod) to shape or open/close either 22-DoF hand immediately, bimanual_move(direction or left_direction/right_direction, squeeze_n) for synchronized two-handed carry/stabilize-and-pull, and locomote(object or forward/right/turn or x/y/yaw/lift/waist) to reposition G1 anywhere in the room. You may fire concurrent left+right arm or hand tool calls back-to-back without waiting; read live tcp_mm, left_tcp_mm, and active_contacts returned in every tool result and adapt immediately.");
         }
         text
     }
@@ -463,6 +543,19 @@ impl Capabilities {
                 ("waist", "number"),
                 ("duration", "number"),
             ],
+            "manipulate" => &[
+                ("op", "string"),
+                ("object", "string"),
+                ("target", "string"),
+                ("arm", "string"),
+                ("strategy", "string"),
+                ("part", "string"),
+                ("x", "number"),
+                ("y", "number"),
+                ("z", "number"),
+                ("direction", "array"),
+                ("speed", "number"),
+            ],
             _ => &[],
         };
         let mut props = json!({"context_version":{"type":"integer"}});
@@ -501,6 +594,13 @@ impl Capabilities {
         }
         if name == "dual_reach" {
             required.extend(["left_x", "left_y", "left_z", "right_x", "right_y", "right_z"]);
+        }
+        if name == "manipulate" {
+            props["op"] = json!({"type":"string","enum":["pick","place","transfer","return","weigh","optical","throw","drop","inspect","fold","unfold"]});
+            props["arm"] = json!({"type":"string","enum":["left","right"]});
+            props["strategy"] = json!({"type":"string","enum":["wrap","power","tripod","precision"]});
+            props["part"] = json!({"type":"string","enum":["all","left","right","bottom"]});
+            required.extend(["op", "object"]);
         }
         if PHYSICAL.contains(&name) {
             if !is_object_optional(name) {
