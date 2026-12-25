@@ -39,6 +39,7 @@ from live_context import LiveContext
 from physical_world import CATALOG
 from planner_client import PlannerClient
 from planning_track import PlanningTrack
+from skydive_stream import SkyDiveStream
 from PyQt6.QtCore import QSettings, QSignalBlocker, QStandardPaths, Qt, QTimer
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
@@ -155,7 +156,23 @@ class Lab(QMainWindow):
             self.cell, self.planner, self.trace.add, self.tracks.set_plan
         )
         self.coordinator.enabled = self.look.isChecked()
+        self.skydive_ctrl = SkyDiveStream(
+            self.cell,
+            self.coordinator,
+            self.planner,
+            get_view=lambda: self.view,
+            get_provider_model=lambda: (
+                self.provider.currentData(),
+                self.model.currentText().strip(),
+            ),
+            on_trace=self.trace.add,
+            on_status=self.status,
+            on_track=self.tracks.set_plan,
+            on_signal=self.signal.push,
+            on_select=lambda key: self.select(key) if key in self.view.catalog() else None,
+        )
         self.planner.progress.connect(self.coordinator.on_plan_progress)
+        self.planner.action_delta.connect(self.skydive_ctrl.on_action_delta)
         self.tick_timer = QTimer(self)
         self.tick_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.tick_timer.timeout.connect(self.tick)
@@ -295,10 +312,10 @@ class Lab(QMainWindow):
         self.prompt.setMaxLength(1200)
         self.prompt.returnPressed.connect(self.submit)
         line.addWidget(self.prompt, 1)
-        self.voice = button(line, "全双工", self.toggle_voice, "voice")
+        self.voice = button(line, "语音 Live", self.toggle_voice, "voice")
         self.voice.setCheckable(True)
         self.voice.setToolTip(
-            "开启后通过热 WebSocket 实时全双工控制双臂与灵巧手（支持语音与聊天框直发即时改道，无麦克风自动切纯文字+视觉；Esc 急停）"
+            "开启 Gemini Live / OpenAI Realtime 语音对话直控通道（边说边干活；若要使用 DeepSeek Flash / ChatGPT GPT-6.1 Terra 视觉全双工，请用右侧「SkyDive 流控」）"
         )
         self.live_model = QComboBox()
         self.live_model.setAccessibleName("实时模型")
@@ -310,6 +327,13 @@ class Lab(QMainWindow):
         )
         line.addWidget(self.live_model)
         self.live_model.hide()
+        self.preferences = QSettings()
+        self.skydive = button(line, "SkyDive 流控", self.toggle_skydive, "lookahead")
+        self.skydive.setCheckable(True)
+        self.skydive.setChecked(self.preferences.value("skydive_stream", True, type=bool))
+        self.skydive.setToolTip(
+            "SkyDive 视觉-运动全双工：使用所选主力视觉模型（DeepSeek Flash / ChatGPT GPT-6.1 Terra 等）行级流式边吐边动，运动中持续看帧平滑改道、随时打字插话"
+        )
         self.loop = button(line, "闭环", self.loop_mode, "flat")
         self.loop.setCheckable(True)
         self.loop.setChecked(True)
@@ -320,7 +344,6 @@ class Lab(QMainWindow):
         self.provider.setObjectName("flat")
         for vendor, name in VENDORS.items():
             self.provider.addItem(name, vendor)
-        self.preferences = QSettings()
         self.look = button(line, "预取", self.toggle_lookahead, "lookahead")
         self.look.setCheckable(True)
         self.look.setChecked(self.preferences.value("lookahead", False, type=bool))
@@ -493,6 +516,13 @@ class Lab(QMainWindow):
             }
             live.send(dict(op="live_tool_result", **fields, result=result))
             self.publish_live()
+
+    def toggle_skydive(self, on):
+        self.preferences.setValue("skydive_stream", on)
+        if not on:
+            self.skydive_ctrl.stop("已切回传统规划模式")
+        else:
+            self.status("SkyDive 视觉-运动流控已开启（支持 DeepSeek Flash / ChatGPT GPT-6.1 Terra）")
 
     def toggle_lookahead(self, on):
         self.preferences.setValue("lookahead", on)
@@ -692,7 +722,7 @@ class Lab(QMainWindow):
         self.resume_btn.setEnabled(bool(self.profiles))
         self.pause_btn.setVisible(busy)
         self.pause_btn.setText("继续" if self.paused else "暂停")
-        self.stop_btn.setVisible(not idle)
+        self.stop_btn.setVisible(not idle or self.skydive_ctrl.active)
         self.reload_models.setEnabled(
             idle
             and not self.metadata_pending
@@ -873,6 +903,13 @@ class Lab(QMainWindow):
             return
         self.prompt.clear()
         append = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if self.skydive.isChecked() and not self.cell.mode:
+            self.end_session()
+            self.interrupted = None
+            self.run = None
+            self.flow.clear()
+            self.skydive_ctrl.submit(text, append=append, selected=self.view.selected)
+            return
         self.submit_intent(
             HumanIntent(text, "append" if append else "replace", selected=self.view.selected)
         )
@@ -1025,6 +1062,9 @@ class Lab(QMainWindow):
     def dispatch_result(self, ctx, result):
         if ctx.get("op") in ("models", "providers"):
             self.receive(ctx, result)
+            return
+        if ctx.get("op") == "stream_step":
+            self.skydive_ctrl.on_turn_done(ctx, result)
             return
         if self.live and (
             self.live.stopped.is_set()
@@ -1562,6 +1602,7 @@ class Lab(QMainWindow):
             return
         self.collect_events()
         self.publish_live()
+        self.skydive_ctrl.tick()
         if self.run is None:
             self.view.render_frame(dt)
             self.refresh()
@@ -1712,6 +1753,7 @@ class Lab(QMainWindow):
     @guarded
     def stop(self, checked=False):
         self.interrupted = None
+        self.skydive_ctrl.stop()
         if self.pending:
             self.flow.clear()
         self.epoch = self.coordinator.stop()
@@ -1742,6 +1784,7 @@ class Lab(QMainWindow):
 
     def closeEvent(self, event):
         self.tick_timer.stop()
+        self.skydive_ctrl.stop()
         self.close_live()
         self.cancel_request()
         self.cell.close()

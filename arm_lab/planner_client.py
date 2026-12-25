@@ -16,6 +16,7 @@ class Pending:
 class PlannerClient(QObject):
     finished = pyqtSignal(dict, dict)
     progress = pyqtSignal(dict)
+    action_delta = pyqtSignal(dict, dict)
     cancel_ack = pyqtSignal(dict)
 
     def __init__(self, program, args=("lab",), parent=None):
@@ -133,6 +134,9 @@ class PlannerClient(QObject):
                 continue
             if kind in ("accepted", "waiting_model", "streaming"):
                 self.progress.emit(reply)
+                continue
+            if kind == "action_delta":
+                self.action_delta.emit(item.context, reply)
                 continue
             if kind not in ("result", "error", "cancelled"):
                 self._failed(proc, "规划响应类型无效")

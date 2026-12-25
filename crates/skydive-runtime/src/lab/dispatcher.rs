@@ -11,11 +11,19 @@ use tokio::{
     task::{AbortHandle, JoinSet},
 };
 
-pub(super) struct Progress(Option<(u64, mpsc::Sender<(u64, &'static str)>)>);
+pub(super) struct Progress(Option<(u64, mpsc::Sender<(u64, Value)>)>);
 impl Progress {
     pub(super) fn send(&self, phase: &'static str) {
         if let Some((id, tx)) = &self.0 {
-            let _ = tx.try_send((*id, phase));
+            let _ = tx.try_send((*id, json!({"type": phase})));
+        }
+    }
+    pub(super) fn emit_action(&self, index: usize, action: Value, ms: u128) {
+        if let Some((id, tx)) = &self.0 {
+            let _ = tx.try_send((
+                *id,
+                json!({"type": "action_delta", "index": index, "action": action, "ms": ms}),
+            ));
         }
     }
 }
@@ -69,7 +77,7 @@ where
     T: Future<Output = Result<Value>> + Send + 'static,
 {
     enum Event {
-        Phase(u64, &'static str),
+        Notify(u64, Value),
         Done(std::result::Result<(u64, Result<Value>), tokio::task::JoinError>),
         Input(Option<String>),
     }
@@ -79,21 +87,24 @@ where
     // Compact the usual consecutive Qt ids, retaining gaps for unordered callers.
     let mut next_id = 1_u64;
     let mut seen = HashSet::new();
-    let (progress, mut events) = mpsc::channel(32);
+    let (progress, mut events) = mpsc::channel(64);
     let mut eof = false;
     while !eof || !jobs.is_empty() {
         let event = tokio::select! {
             biased;
-            Some((id, phase)) = events.recv() => Event::Phase(id, phase),
+            Some((id, payload)) = events.recv() => Event::Notify(id, payload),
             Some(done) = jobs.join_next(), if !jobs.is_empty() => Event::Done(done),
             line = lines.next_line(), if !eof => Event::Input(line?),
         };
         match event {
-            Event::Phase(id, phase) => {
+            Event::Notify(id, mut payload) => {
                 if let Some(job) = active.get(&id) {
-                    let mut msg = job.meta.clone();
-                    msg["type"] = json!(phase);
-                    out.send(msg).await?;
+                    if let (Value::Object(meta), Value::Object(obj)) = (&job.meta, &mut payload) {
+                        for (k, v) in meta {
+                            obj.insert(k.clone(), v.clone());
+                        }
+                    }
+                    out.send(payload).await?;
                 }
             }
             Event::Done(done) => {
@@ -180,7 +191,7 @@ where
                     (Some("models" | "providers" | "validate_plan"), Some("" | "metadata")) => {
                         Slot::Metadata
                     }
-                    (Some("plan"), Some("" | "foreground")) => Slot::Foreground,
+                    (Some("plan" | "stream_step"), Some("" | "foreground")) => Slot::Foreground,
                     (Some("plan"), Some("speculative")) => Slot::Speculative,
                     _ => {
                         meta["type"] = json!("error");
@@ -209,7 +220,8 @@ where
                     out.send(meta).await?;
                     continue;
                 }
-                let notify = input["op"] == "plan" && input["events"] == true;
+                let notify = matches!(input["op"].as_str(), Some("plan" | "stream_step"))
+                    && input["events"] == true;
                 if notify {
                     let mut ack = meta.clone();
                     ack["type"] = json!("accepted");

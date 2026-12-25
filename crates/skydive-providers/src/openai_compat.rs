@@ -35,6 +35,7 @@ pub struct OpenAiCompatProvider {
     api_mode: OpenAiApiMode,
     client: reqwest::Client,
     simulator_prompt: Option<&'static str>,
+    simulator_json_object: bool,
     simulator_effort: ReasoningEffort,
 }
 
@@ -74,6 +75,7 @@ impl OpenAiCompatProvider {
             api_mode: OpenAiApiMode::ChatCompletions,
             client,
             simulator_prompt: None,
+            simulator_json_object: true,
             simulator_effort: ReasoningEffort::None,
         })
     }
@@ -148,6 +150,13 @@ impl OpenAiCompatProvider {
         self
     }
 
+    /// Control whether simulator turns force a single JSON object response format.
+    /// Disable (`false`) for SkyDive multi-line NDJSON streaming action turns.
+    pub fn with_simulator_json_object(mut self, enabled: bool) -> Self {
+        self.simulator_json_object = enabled;
+        self
+    }
+
     /// Explicit opt-in for deliberate planning. Desktop and legacy Arm Lab keep their latency profile.
     pub fn with_simulator_effort(mut self, effort: ReasoningEffort) -> Self {
         self.simulator_effort = effort;
@@ -183,7 +192,7 @@ impl OpenAiCompatProvider {
                 });
             }
         }
-        if self.simulator_prompt.is_some() {
+        if self.simulator_prompt.is_some() && self.simulator_json_object {
             match self.api_mode {
                 OpenAiApiMode::ChatCompletions => {
                     body["response_format"] = json!({"type":"json_object"});

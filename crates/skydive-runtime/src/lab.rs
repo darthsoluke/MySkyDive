@@ -49,6 +49,21 @@ mode=batch 时可一次返回按顺序执行的多个动作。
 · spin(degrees) 手中转笔，相对角度带符号，整圈为 360°。根据 state.dex 的 accumulated_deg 和本轮起点判断实际进度。mode=next 时每步绝对值不超过 120°，只转剩余角度，达到目标即停。
 · twist(face,turns) 魔方单面旋转，face 为 U、D、F、B、R 或 L。turns 为带符号整数，按右手法则每单位 90°。从 state.dex 中的当前色块排列及已执行记录决定操作。mode=next 每次只转一个面并重新观察。已还原则停止。scramble(count?) 仅在用户明确要求随机打乱时使用，次数 1 到 20。要求解当前魔方时严禁重新打乱。"#;
 
+const STREAM_POLICY: &str = r#"你是 MSD 智元 G1 的 SkyDive 实时视觉-运动全双工流控大脑。只操作虚拟仿真场景。
+每轮输入包含最新视觉帧、目标 goal、实时双臂位姿 tcp_mm/left_tcp_mm、持物 held、运动状态 busy/arm_channels、可见物体 bench_objects、附近几何 nearby_geometry（含 handle_mm 与运动轴）、接触力 active_contacts 与最近执行记录 recent。
+输出格式（严禁 Markdown 代码块、严禁额外说明文字）：每行输出 1 个紧凑 JSON 对象（NDJSON），每行结束立刻下发给 500 Hz 物理控制器边吐边执行！
+每轮可连续输出 1~4 条并行/递进动作行，最后一行必须是状态控制行：
+· {"op":"continue","message":"简短进度"} —— 运动尚未完成或需继续观察下一帧
+· {"op":"done","message":"简短结果"} —— 仅当真实观测已确认完成用户目标时输出
+· {"op":"blocked","message":"具体原因"} —— 目标不可行或需用户澄清时输出
+常用动作行（参数与 op 同级，单位 mm / 度 / 秒 / 牛顿）：
+· 双臂并行/独立控：reach(arm=left|right,x,y,z,roll?,pitch?,yaw?,duration?,allow_contact?,limit_n?)、move(同上，原地转两圈用 yaw=720)、dual_reach(left_x,left_y,left_z,right_x,right_y,right_z,allow_contact?,limit_n?)、bimanual_move(direction?,left_direction?,right_direction?,distance_mm?,squeeze_n?,limit_n?)
+· 22自由度灵巧手：hand_posture(arm=left|right,posture=open|relaxed|pinch|hook|poke|palm_push|power_wrap|tripod,strength?,duration?)、grip(arm=left|right,gap,duration?)
+· 快捷/台面操作：pick(object,arm?,strategy?)、transfer(object,target)、place(object,x,y,z?)、return(object)、weigh(object)、optical(object)、throw(object)、drop(object)、handoff(object,from,to)、fold(object,part?)、unfold(object)、inspect(object)
+· 底盘与躯干：navigate(object)、drive(forward?,right?,turn?) 或 drive(x?,y?,yaw?)、body(lift?,waist?,head_yaw?,head_pitch?)、home()
+· 真物理接触原语：slide(object,action=open|close,distance_mm?)、rotate(object,angle_deg?)、insert(object,target)、support(object,arm=left,action=hold|release)、tool_use(object,target)、approach_contact(object?,arm?,direction?,limit_n?)、compliant_move(object?,arm?,direction?,distance_mm?,mobile_follow?,limit_n?)、apply_wrench(object?,arm?,direction?,force_n?,limit_n?)
+规则：1) 同一轮可连发左手 reach + 右手 reach + hand_posture 实现真双手并发；2) 机器人 busy=true 且正在正确朝目标移动时，无需重复下发同一条重型动作，直接输出 {"op":"continue","message":"正在执行"} 或仅发微调；3) 严禁对抽屉/柜门/旋钮用 interact 隔空开合，必须用真物理接触；开 dry_bench_4_top 后须先 inspect 再取内部物品；4) 持物期间旋转用 move(yaw=...)，勿切换持物手模式；5) 只用 objects 中的真实 id，未观察到实际位移/接触不得报 done。"#;
+
 const VENDORS: [ProviderVendor; 4] = [
     ProviderVendor::DeepSeek,
     ProviderVendor::ChatGpt,
@@ -157,6 +172,7 @@ fn client(
     cache: &LabClient,
     mut p: ProviderProfile,
     effort: ReasoningEffort,
+    stream_mode: bool,
 ) -> Result<OpenAiCompatProvider> {
     let vendor = p.vendor;
     let (key, account) = if vendor == ProviderVendor::ChatGpt {
@@ -167,12 +183,17 @@ fn client(
         (p.api_key.trim().to_owned(), None)
     };
     p.api_key.clone_from(&key);
+    let prompt = if stream_mode { STREAM_POLICY } else { POLICY };
     let mut clients = cache.lock();
     if let Some((_, _, provider)) = clients
         .iter()
         .find(|(profile, acct, _)| profile == &p && acct == &account)
     {
-        return Ok(provider.clone().with_simulator_effort(effort));
+        return Ok(provider
+            .clone()
+            .with_simulator_prompt(prompt)
+            .with_simulator_json_object(!stream_mode)
+            .with_simulator_effort(effort));
     }
     let mut provider = OpenAiCompatProvider::new_with_proxy(
         ProviderSpec::new(vendor, p.model.clone()),
@@ -180,7 +201,8 @@ fn client(
         Some(key),
         Some(&p.proxy_url),
     )?
-    .with_simulator_prompt(POLICY)
+    .with_simulator_prompt(prompt)
+    .with_simulator_json_object(!stream_mode)
     .with_simulator_effort(effort);
     if let Some(account) = account.clone() {
         provider = provider.with_chatgpt_account_id(account);
@@ -1125,6 +1147,204 @@ async fn decide(
     bail!("模型响应中断")
 }
 
+#[derive(Deserialize)]
+struct StreamRequest {
+    model: Option<String>,
+    goal: String,
+    step: Option<u32>,
+    selected: Option<String>,
+    objects: Vec<Value>,
+    state: Value,
+    interjection: Option<Value>,
+    #[serde(default)]
+    recent: Vec<Value>,
+    effort: Option<ReasoningEffort>,
+    jpeg: String,
+    width: u32,
+    height: u32,
+}
+
+impl StreamRequest {
+    fn context(&self) -> String {
+        json!({
+            "goal": self.goal,
+            "step": self.step.unwrap_or(1),
+            "selected": self.selected,
+            "interjection": self.interjection,
+            "state": self.state,
+            "recent": self.recent,
+        })
+        .to_string()
+    }
+}
+
+enum StreamLine {
+    Actions(Vec<Value>),
+    Control { status: String, message: String },
+    Ignore,
+}
+
+fn parse_stream_line(raw: &str, objects: &[Value]) -> StreamLine {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with("```") {
+        return StreamLine::Ignore;
+    }
+    let slice = match (trimmed.find('{'), trimmed.rfind('}')) {
+        (Some(s), Some(e)) if s < e => &trimmed[s..=e],
+        _ => return StreamLine::Ignore,
+    };
+    let Ok(val) = serde_json::from_str::<Value>(slice) else {
+        return StreamLine::Ignore;
+    };
+    let Some(obj) = val.as_object() else {
+        return StreamLine::Ignore;
+    };
+    if let Some(op) = obj.get("op").and_then(Value::as_str) {
+        if matches!(op, "done" | "continue" | "blocked") {
+            let msg = obj
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            return StreamLine::Control {
+                status: op.to_owned(),
+                message: msg,
+            };
+        }
+        let wrapped = json!({"plan": [val], "message": ""}).to_string();
+        if let Ok(plan) = Plan::from_model(&wrapped, objects) {
+            let items: Vec<Value> = plan
+                .plan
+                .into_iter()
+                .filter_map(|a| serde_json::to_value(a).ok())
+                .collect();
+            if !items.is_empty() {
+                return StreamLine::Actions(items);
+            }
+        }
+        return StreamLine::Ignore;
+    }
+    // Fallback if a model outputs classic {"plan":[...],"message":"..."} on one line.
+    if obj.contains_key("plan") {
+        if let Ok(plan) = Plan::from_model(slice, objects) {
+            let items: Vec<Value> = plan
+                .plan
+                .into_iter()
+                .filter_map(|a| serde_json::to_value(a).ok())
+                .collect();
+            if !items.is_empty() {
+                return StreamLine::Actions(items);
+            }
+            if !plan.message.is_empty() {
+                return StreamLine::Control {
+                    status: "done".into(),
+                    message: plan.message,
+                };
+            }
+        }
+    }
+    StreamLine::Ignore
+}
+
+async fn decide_stream(
+    provider: &dyn ModelProvider,
+    req: StreamRequest,
+    progress: dispatcher::Progress,
+    start: Instant,
+) -> Result<Value> {
+    let mut input = ModelTurnInput::from_prompt(req.context());
+    input.frame = Some(FrameAttachment {
+        format: ImageFormat::Jpeg,
+        data_base64: req.jpeg,
+        width: req.width,
+        height: req.height,
+    });
+    progress.send("waiting_model");
+    let mut stream = provider.stream_turn(input).await.map_err(model_error)?;
+    let mut line_buf = String::new();
+    let mut full_text = String::new();
+    let mut saw_stream = false;
+    let mut emitted: Vec<Value> = Vec::new();
+    let mut first_action_ms: Option<u128> = None;
+    let mut status = String::from("continue");
+    let mut message = String::new();
+
+    let process_line = |line: &str,
+                            emitted: &mut Vec<Value>,
+                            first_action_ms: &mut Option<u128>,
+                            status: &mut String,
+                            message: &mut String| {
+        match parse_stream_line(line, &req.objects) {
+            StreamLine::Actions(items) => {
+                for item in items {
+                    if emitted.len() >= 6 {
+                        break;
+                    }
+                    let ms = start.elapsed().as_millis();
+                    if first_action_ms.is_none() {
+                        *first_action_ms = Some(ms);
+                    }
+                    let idx = emitted.len();
+                    progress.emit_action(idx, item.clone(), ms);
+                    emitted.push(item);
+                }
+            }
+            StreamLine::Control {
+                status: st,
+                message: msg,
+            } => {
+                *status = st;
+                if !msg.is_empty() {
+                    *message = msg;
+                }
+            }
+            StreamLine::Ignore => {}
+        }
+    };
+
+    while let Some(event) = stream.next().await {
+        match event.map_err(model_error)? {
+            ModelStreamEvent::TextDelta(chunk) => {
+                if !saw_stream && !chunk.is_empty() {
+                    saw_stream = true;
+                    progress.send("streaming");
+                }
+                full_text.push_str(&chunk);
+                line_buf.push_str(&chunk);
+                while let Some(pos) = line_buf.find('\n') {
+                    let line: String = line_buf.drain(..=pos).collect();
+                    process_line(&line, &mut emitted, &mut first_action_ms, &mut status, &mut message);
+                }
+            }
+            ModelStreamEvent::Done { .. } => {
+                if !line_buf.trim().is_empty() {
+                    let rem = std::mem::take(&mut line_buf);
+                    process_line(&rem, &mut emitted, &mut first_action_ms, &mut status, &mut message);
+                }
+                // Fallback if the model formatted multi-line pretty JSON for a single object.
+                if emitted.is_empty() && message.is_empty() && !full_text.trim().is_empty() {
+                    process_line(
+                        &full_text,
+                        &mut emitted,
+                        &mut first_action_ms,
+                        &mut status,
+                        &mut message,
+                    );
+                }
+                return Ok(json!({
+                    "actions": emitted,
+                    "status": status,
+                    "message": message,
+                    "first_action_ms": first_action_ms,
+                    "ms": start.elapsed().as_millis(),
+                }));
+            }
+            _ => {}
+        }
+    }
+    bail!("模型响应中断")
+}
+
 async fn handle(
     id: u64,
     value: Value,
@@ -1152,7 +1372,7 @@ async fn handle(
         let models = if vendor == ProviderVendor::ChatGpt {
             account_models()?
         } else {
-            let api = client(&cache, selected, cfg.reasoning_effort)?;
+            let api = client(&cache, selected, cfg.reasoning_effort, false)?;
             tokio::time::timeout(Duration::from_secs(12), api.model_ids())
                 .await
                 .context("读取模型列表超时")?
@@ -1160,6 +1380,30 @@ async fn handle(
         };
         ensure!(!models.is_empty(), "服务没有返回可选模型");
         return Ok(json!({"id":id, "models":models}));
+    }
+    if value["op"] == "stream_step" {
+        let req: StreamRequest = serde_json::from_value(value).context("流控请求缺少场景或目标")?;
+        if let Some(model) = req.model.as_deref() {
+            let model = model.trim();
+            ensure!(
+                !model.is_empty() && model.len() <= 200 && !model.chars().any(char::is_whitespace),
+                "请指定有效的模型 ID"
+            );
+            selected.model = model.to_owned();
+        }
+        let model = selected.model.clone();
+        let effort = req.effort.unwrap_or(ReasoningEffort::None);
+        let provider = client(&cache, selected, effort, true)?;
+        let start = Instant::now();
+        let mut out = tokio::time::timeout(
+            Duration::from_secs(20),
+            decide_stream(&provider, req, progress, start),
+        )
+        .await
+        .context("流控响应超时")??;
+        out["id"] = json!(id);
+        out["model"] = json!(model);
+        return Ok(out);
     }
     let speculative = value["kind"] == "speculative";
     let req: Request = serde_json::from_value(value).context("仿真请求缺少场景或指令")?;
@@ -1173,7 +1417,7 @@ async fn handle(
         selected.model = model.to_owned();
     }
     let model = selected.model.clone();
-    let provider = client(&cache, selected, req.reasoning(cfg.reasoning_effort))?;
+    let provider = client(&cache, selected, req.reasoning(cfg.reasoning_effort), false)?;
     let start = Instant::now();
     let plan = tokio::time::timeout(Duration::from_secs(30), decide(&provider, req, progress))
         .await
@@ -1206,16 +1450,70 @@ mod tests {
         );
         p.api_key = "local-test-a".into();
         let pool = LabClient::default();
-        client(&pool, p.clone(), ReasoningEffort::High).unwrap();
-        client(&pool, p.clone(), ReasoningEffort::Low).unwrap();
+        client(&pool, p.clone(), ReasoningEffort::High, false).unwrap();
+        client(&pool, p.clone(), ReasoningEffort::Low, true).unwrap();
         assert_eq!(pool.lock().len(), 1);
         p.model = "other".into();
-        client(&pool, p.clone(), ReasoningEffort::Low).unwrap();
+        client(&pool, p.clone(), ReasoningEffort::Low, false).unwrap();
         p.api_key = "local-test-b".into();
-        client(&pool, p.clone(), ReasoningEffort::Low).unwrap();
+        client(&pool, p.clone(), ReasoningEffort::Low, false).unwrap();
         p.proxy_url = "http://127.0.0.1:1".into();
-        client(&pool, p, ReasoningEffort::Low).unwrap();
+        client(&pool, p, ReasoningEffort::Low, false).unwrap();
         assert_eq!(pool.lock().len(), 4);
+    }
+
+    #[test]
+    fn skydive_ndjson_stream_line_parser_validates_actions_and_controls() {
+        let objects = [
+            json!({"id": "bottle"}),
+            json!({"id": "station_c"}),
+            json!({"id": "dry_bench_4_top"}),
+        ];
+        match parse_stream_line(
+            r#"{"op":"reach","arm":"left","x":400,"y":-100,"z":180,"allow_contact":true,"limit_n":20}"#,
+            &objects,
+        ) {
+            StreamLine::Actions(xs) => {
+                assert_eq!(xs.len(), 1);
+                assert_eq!(xs[0]["op"], "reach");
+                assert_eq!(xs[0]["arm"], "left");
+            }
+            _ => panic!("expected reach action"),
+        }
+        match parse_stream_line(
+            r#"{"op":"hand_posture","arm":"right","posture":"hook","strength":1.1}"#,
+            &objects,
+        ) {
+            StreamLine::Actions(xs) => assert_eq!(xs[0]["posture"], "hook"),
+            _ => panic!("expected hand_posture action"),
+        }
+        match parse_stream_line(r#"{"op":"done","message":"已完成放瓶"}"#, &objects) {
+            StreamLine::Control { status, message } => {
+                assert_eq!(status, "done");
+                assert_eq!(message, "已完成放瓶");
+            }
+            _ => panic!("expected done control"),
+        }
+        assert!(matches!(
+            parse_stream_line("```json", &objects),
+            StreamLine::Ignore
+        ));
+        // Unknown object ID must be ignored/rejected safely.
+        assert!(matches!(
+            parse_stream_line(r#"{"op":"pick","object":"nonexistent"}"#, &objects),
+            StreamLine::Ignore
+        ));
+        // Classic JSON wrapper fallback still works cleanly.
+        match parse_stream_line(
+            r#"{"plan":[{"op":"transfer","object":"bottle","target":"station_c"}],"message":"ok"}"#,
+            &objects,
+        ) {
+            StreamLine::Actions(xs) => {
+                assert_eq!(xs.len(), 1);
+                assert_eq!(xs[0]["op"], "transfer");
+            }
+            _ => panic!("expected unwrapped transfer"),
+        }
     }
 
     #[test]
