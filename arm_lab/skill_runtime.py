@@ -221,7 +221,9 @@ class MoveSkill(Segment):
                 self.solve(c, self.x + (self.goal - self.x) * u)
 
     def apply(self, c):
-        p = self.sample()
+        self.command(c, self.sample())
+
+    def command(self, c, p):
         q = self.solve(c, p)
         c.guard.joints(q)
         c.p = p[:3].copy()
@@ -236,7 +238,33 @@ class ReachSkill(MoveSkill):
 class TrackSkill(ReachSkill):
     """Targets can only come from fresh external observations."""
 
+    lost = False
+    follow = False
+
+    def __init__(self, c, step):
+        super().__init__(c, step)
+        self.follow = step.get("target_id") == "tracking_tray"
+        if self.follow:
+            self.offset = vector(step.get("delta_position_mm", (0, 0, 0)), 3)
+            if not np.allclose(self.x[3:], self.goal[3:], atol=0.5):
+                raise ValueError("跟踪前请对齐腕部")
+
     def apply(self, c):
+        if self.follow:
+            from visual_servo import advance
+
+            try:
+                c.guard.release.target(c.skills.target_id)
+            except ValueError:
+                self.lost = True
+                return
+            obs = c.guard.release.observation
+            c.skills.target_revision = obs.revision
+            p = advance(self, c.tcp, obs)
+            if p[2] < 0:
+                raise ValueError("跟踪轨迹穿越台面")
+            self.command(c, p)
+            return
         c.guard.release.target(c.skills.target_id)
         if c.guard.release.observation.revision != c.skills.target_revision:
             raise ValueError("跟踪目标已改变")
@@ -310,6 +338,10 @@ class SkillRuntime:
         yield from c._wait(0.12 if isinstance(skill, DriveSkill) else 0.095)
 
     def tick_head(self):
+        if isinstance(self.active, TrackSkill) and self.active.lost:
+            self.c.emit("tracking_lost", reobserve=True)
+            self.c.request_halt(HaltRequest(self.c.epoch + 1))
+            return
         if self.head:
             self.head.apply(self.c)
             if self.head.tick >= self.head.total:
@@ -397,6 +429,10 @@ class SkillRuntime:
                         goal[:2] += delta[:2]
                     else:
                         goal[:3] += delta
+                if isinstance(skill, TrackSkill) and skill.follow:
+                    if a.get("target_id", self.target_id) != self.target_id:
+                        raise ValueError("跟踪目标不可更换")
+                    skill.offset = goal[:3] - c.guard.release.target(self.target_id)
                 skill.retarget(goal, (skill.total - skill.tick) * skill.dt * skill.scale / scale)
                 skill.scale = scale
                 skill.sweep(c)

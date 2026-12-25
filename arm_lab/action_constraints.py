@@ -38,6 +38,9 @@ class TargetObservation:
     support: bool = True
     occupied: bool = False
     rotation: tuple = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+    confidence: float = 1.0
+    covariance: tuple = ()
+    valid_frames: int = 0
 
 
 class ReleaseGuard:

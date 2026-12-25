@@ -1,0 +1,8 @@
+{
+  "calibration_id": "g1-table-optical-v1",
+  "cameras": {
+    "head": {"link":"head_link2","width":640,"height":360,"hfov":92,"near":0.01,"far":6.5,"origin":[0.105,0,0.02],"forward":[1,0,0],"up":[0,0,1]},
+    "left_wrist": {"link":"arm_l_end_link","width":320,"height":240,"hfov":92,"near":0.01,"far":2,"origin":[0.065,0.04,0],"forward":[-0.065,0.169,0],"up":[0,0,1]},
+    "right_wrist": {"link":"arm_r_end_link","width":320,"height":240,"hfov":92,"near":0.01,"far":2,"origin":[0.065,-0.04,0],"forward":[-0.065,-0.169,0],"up":[0,0,1]}
+  }
+}

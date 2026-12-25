@@ -158,7 +158,8 @@ class SimulationBackend:
             if not self.cv.wait_for(lambda: i in self.replies or self.closed, 10) or self.closed:
                 raise RuntimeError("控制进程未响应")
             value, error = self.replies.pop(i)
-        self.sync()
+        if op != "observe_target":
+            self.sync()
         if error:
             raise ValueError(error)
         return value

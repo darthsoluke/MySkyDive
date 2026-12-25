@@ -12,6 +12,11 @@ if __name__ == "__main__":
     import multiprocessing
 
     multiprocessing.freeze_support()
+    if "--sensor-worker" in sys.argv:
+        from sensor_runtime import main
+
+        main()
+        sys.exit(0)
     if "--runtime-worker" in sys.argv:
         from robot_runtime import main
 
