@@ -1,6 +1,7 @@
 """Bind each model call to the last explicitly advertised robot and planner context."""
 
 import json
+import math
 import time
 from collections import deque
 from uuid import uuid4
@@ -8,14 +9,14 @@ from uuid import uuid4
 from coordinator import HumanIntent
 from intent_arbiter import ActionEnvelope, CommandSource, resources
 from observation import thaw
-from physical_context import hidden_ids, summary
+from physical_context import hidden_ids, redact, summary
 
 FIELDS = {
     "observe": set(),
     "report": {"text"},
     "request_plan": {"text"},
     "gaze": {"head_yaw", "head_pitch"},
-    "reach": {"x", "y", "z"},
+    "reach": {"x", "y", "z", "allow_contact", "limit_n"},
     "track": {"target_id", "delta_position_mm"},
     "request_release": {"target_id"},
     "slow": {"speed_scale"},
@@ -23,15 +24,49 @@ FIELDS = {
     "cancel_action": set(),
     "amend": {"delta_position_mm", "speed_scale", "reference_frame"},
 }
-PHYSICAL_FIELDS={
- "approach_contact":{"part","direction","target_mm","speed_mm_s","force_n","limit_n","offset_mm"},
- "compliant_move":{"part","direction","tangent","target_mm","distance_mm","speed_mm_s","force_n","limit_n","offset_mm"},
- "apply_wrench":{"part","direction","target_mm","force_n","torque_nm","speed_mm_s","limit_n","offset_mm"},
- "slide":{"action","part","distance_mm","speed_mm_s","limit_n","offset_mm"},
- "rotate":{"action","part","angle_deg","speed_mm_s","limit_n","offset_mm"},
- "insert":{"target","target_mm"},"support":{"action"},"tool_use":{"target","offset_mm","limit_n"},
+PHYSICAL_FIELDS = {
+    "approach_contact": {
+        "part",
+        "direction",
+        "target_mm",
+        "speed_mm_s",
+        "force_n",
+        "limit_n",
+        "offset_mm",
+        "max_distance_mm",
+    },
+    "compliant_move": {
+        "part",
+        "direction",
+        "tangent",
+        "target_mm",
+        "distance_mm",
+        "speed_mm_s",
+        "force_n",
+        "limit_n",
+        "offset_mm",
+        "stiffness",
+    },
+    "apply_wrench": {
+        "part",
+        "direction",
+        "target_mm",
+        "force_n",
+        "torque_nm",
+        "speed_mm_s",
+        "limit_n",
+        "offset_mm",
+        "duration_s",
+        "max_travel_mm",
+    },
+    "slide": {"action", "part", "distance_mm", "speed_mm_s", "limit_n", "offset_mm"},
+    "rotate": {"action", "part", "angle_deg", "speed_mm_s", "limit_n", "offset_mm"},
+    "insert": {"target", "target_mm"},
+    "support": {"action"},
+    "tool_use": {"target", "offset_mm", "limit_n"},
 }
-POSE = {"arm", "x", "y", "z", "roll", "pitch", "yaw", "duration"}
+OBJECT_OPTIONAL_OPS = frozenset(("approach_contact", "compliant_move", "apply_wrench"))
+POSE = {"arm", "x", "y", "z", "roll", "pitch", "yaw", "duration", "allow_contact", "limit_n"}
 BIMANUAL_FIELDS = (
     FIELDS
     | {
@@ -147,10 +182,25 @@ class LiveContext:
                 handoff=thaw(f.robot["handoff"]),
                 grasp_revision=f.grasp.revision,
             )
-        if self.physical_ops:
-            info.update(summary(f.robot,f.objects))
-            info["error"]=f.execution.error
         from perception_mode import PerceptionMode
+
+        if self.physical_ops:
+            info.update(summary(f.robot, f.objects))
+            hidden = hidden_ids(f.robot, f.objects)
+            for field in ("active_contacts", "nearby_geometry"):
+                if field in f.robot:
+                    if (
+                        field == "nearby_geometry"
+                        and self.perception_mode == PerceptionMode.SIM_VISION
+                    ):
+                        continue
+                    val = thaw(f.robot[field])
+                    if hidden:
+                        val = redact(val, hidden)
+                        if isinstance(val, list):
+                            val = [item for item in val if item != {} and item is not None]
+                    info[field] = val
+            info["error"] = f.execution.error
 
         if self.perception_mode == PerceptionMode.SIM_VISION:
             info["perception_mode"] = "SIM_VISION"
@@ -204,20 +254,71 @@ class LiveContext:
         name, args = msg["name"], msg["arguments"]
         fields = BIMANUAL_FIELDS if self.bimanual else FIELDS
         if self.physical_ops and name in PHYSICAL_FIELDS:
-            if not isinstance(args,dict) or not args.keys()<=PHYSICAL_FIELDS[name]|{"object","arm"} or not args.get("object"):
+            if not isinstance(args, dict) or not args.keys() <= PHYSICAL_FIELDS[name] | {
+                "object",
+                "arm",
+            }:
                 raise ValueError("物理工具参数无效")
-            hidden=hidden_ids(f.robot,f.objects)
-            if args["object"] in hidden or args.get("target") in hidden:
+            if "arm" in args and args["arm"] not in ("left", "right"):
+                raise ValueError("手臂无效")
+            obj = args.get("object")
+            if obj is not None and (not isinstance(obj, str) or not obj):
+                raise ValueError("物理工具参数无效")
+            if obj is None:
+                direction = args.get("direction")
+                if (
+                    name not in OBJECT_OPTIONAL_OPS
+                    or not isinstance(direction, (list, tuple))
+                    or len(direction) != 3
+                    or not all(
+                        isinstance(v, (int, float))
+                        and not isinstance(v, bool)
+                        and math.isfinite(float(v))
+                        for v in direction
+                    )
+                    or not any(abs(float(v)) > 1e-8 for v in direction)
+                ):
+                    raise ValueError("物理工具参数无效")
+            for key, lo, hi, inclusive_lo in (
+                ("max_distance_mm", 0.0, 500.0, False),
+                ("duration_s", 0.0, 10.0, False),
+                ("max_travel_mm", 0.0, 200.0, False),
+                ("stiffness", 50.0, 4000.0, True),
+                ("limit_n", 0.0, 40.0, False),
+            ):
+                if key in args:
+                    val = args[key]
+                    if (
+                        isinstance(val, bool)
+                        or not isinstance(val, (int, float))
+                        or not math.isfinite(float(val))
+                        or not ((lo <= float(val) <= hi) if inclusive_lo else (lo < float(val) <= hi))
+                    ):
+                        raise ValueError("物理工具参数无效")
+            hidden = hidden_ids(f.robot, f.objects)
+            if (obj is not None and obj in hidden) or args.get("target") in hidden:
                 raise ValueError("需要打开并观察抽屉")
-            epoch=self.coordinator.live_primitive(f,dict(args,op=name),self.live_id)
+            clean_args = {
+                k: v for k, v in args.items() if not (k == "object" and v is None)
+            }
+            epoch = self.coordinator.live_primitive(f, dict(clean_args, op=name), self.live_id)
             self.corrected(epoch)
-            now=self.backend.latest()
-            self.owned=(now.epoch,now.execution.action_id)
-            return {"accepted":True,"phase":now.robot["primitive"]}
+            now = self.backend.latest()
+            self.owned = (now.epoch, now.execution.action_id)
+            return {"accepted": True, "phase": now.robot["primitive"]}
         if name not in fields or not isinstance(args, dict) or not args.keys() <= fields[name]:
             raise ValueError("工具参数无效")
         if "arm" in args and args["arm"] not in ("left", "right"):
             raise ValueError("手臂无效")
+        if "allow_contact" in args and not isinstance(args["allow_contact"], bool):
+            raise ValueError("工具参数无效")
+        if "limit_n" in args and (
+            isinstance(args["limit_n"], bool)
+            or not isinstance(args["limit_n"], (int, float))
+            or not math.isfinite(float(args["limit_n"]))
+            or not (0.0 < float(args["limit_n"]) <= 40.0)
+        ):
+            raise ValueError("工具参数无效")
         if name == "handoff" and (
             args.get("object") not in self.backend.bodies
             or (args.get("from"), args.get("to")) not in (("right", "left"), ("left", "right"))

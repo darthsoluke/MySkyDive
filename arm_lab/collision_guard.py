@@ -54,14 +54,19 @@ class CollisionGuard:
         self.names = ("right", "left")
         self.gids = {}
         self.tips = {}
+        self.hand_geoms = {}
+        self._hand_ids = {}
         self.bounds = {}
         self.allowed = {}
+        self._distal_leases = {}
         roots = m.body_rootid[self.body]
         for side, pre in zip(self.names, ("", "aux_")):
             group = c.jmap.side(side)
             geoms = np.flatnonzero(roots == m.body(pre + "mount").id)
             self.gids[side] = geoms
             self.tips[side] = np.isin(self.body, self.body[group.tips])
+            self.hand_geoms[side] = np.isin(self.body, group.bodies)
+            self._hand_ids[side] = np.flatnonzero(self.hand_geoms[side])
             # Upper bound of each geometry's radius about each arm joint
             # for all postures. Follow the link chain, including the fingers.
             reach = np.zeros((m.ngeom, 7))
@@ -114,6 +119,7 @@ class CollisionGuard:
             key is not None and (key not in self.items or c.physical.entities[key].kind != "free")
         ):
             raise ValueError("未知手臂或接触目标")
+        self._distal_leases.pop(side, None)
         if key is None:
             self.allowed.pop(side, None)
         else:
@@ -121,6 +127,36 @@ class CollisionGuard:
                 tuple(np.flatnonzero(self.tips[side])), tuple(self.items[key])
             )
         self._groups = None
+        self._certified = False
+        self._sweep_key = None
+
+    def allow_distal(self, c, side, limit_n=20.0, expires_tick=None):
+        """Authorize distal hand geoms (fingers + palm) to contact any non-robot scene geom."""
+        if side not in self.names:
+            raise ValueError("未知手臂")
+        limit = float(limit_n)
+        if not np.isfinite(limit) or not 0 < limit < np.inf:
+            raise ValueError("无效接触力上限")
+        expiry = int(c.seq) + 10000 if expires_tick is None else int(expires_tick)
+        if not c.seq < expiry:
+            raise ValueError("接触许可已过期")
+        robot = tuple(int(g) for g in self._hand_ids[side])
+        target = tuple(int(g) for g in self.scene)
+        robot_names = tuple(self.m.geom(g).name or f"geom_{g}" for g in robot)
+        permission = ContactPermission(
+            side,
+            robot_names,
+            "*",
+            "*",
+            (0.0, 0.0, 0.0),
+            limit,
+            expiry,
+        )
+        self._distal_leases[side] = (limit, expiry)
+        self.allowed[side] = CollisionGeometry(robot, target, permission)
+        self._groups = None
+        self._certified = False
+        self._sweep_key = None
 
     def authorize(self, c, permission: ContactPermission):
         """Resolve names once and restrict the exception to distal geometry pairs."""
@@ -144,11 +180,34 @@ class CollisionGuard:
             raise ValueError("未知接触部件") from exc
         if target not in self.items[permission.target] or not self.tips[side][list(robot)].all():
             raise ValueError("接触部件与手臂或目标不匹配")
+        self._distal_leases.pop(side, None)
         self.allowed[side] = CollisionGeometry(robot, (target,), permission)
         self._groups = None
+        self._certified = False
+        self._sweep_key = None
 
     def validate_contacts(self, c):
         for side, region in tuple(self.allowed.items()):
+            lease = self._distal_leases.get(side)
+            if lease is not None:
+                limit_n, expires_tick = lease
+                if c.seq >= expires_tick:
+                    self.allow(c, side, None)
+                    continue
+                load = float(np.linalg.norm(c.touch[side].wrench[:3]))
+                scene_physics = getattr(c, "scene_physics", None)
+                if scene_physics is not None:
+                    force_by_arm = getattr(scene_physics, "force_by_arm", None)
+                    if force_by_arm is not None and side in force_by_arm:
+                        extra = force_by_arm[side]
+                        if extra is not None:
+                            # ScenePhysicsPool injects Newton's 3rd-law reaction via d.xfrc_applied,
+                            # which MuJoCo's wrist FT sensor already observes; take max to avoid double-counting.
+                            load = max(load, float(np.linalg.norm(np.asarray(extra, dtype=float))))
+                if load > limit_n * 1.5:
+                    self.allow(c, side, None)
+                    raise ValueError("Blocked · 自由接触超力")
+                continue
             p = region.permission
             if p is None:
                 continue
@@ -227,14 +286,21 @@ class CollisionGuard:
             self.attached[side] = self.bounds[side].copy()
             if side == owner:
                 self.attached[side][self.cargo] = self.bounds[side].max(axis=0) + 0.1
-        # Box proxy for walls and remote furniture. The table, bin, tray
-        # and vessels already have exact shapes in the dynamics model.
+        # Box proxy for walls and remote furniture. Perimeter walls span full room
+        # height; interior bench footprints (wall counter, aux bench, cart, stool)
+        # stop at actual benchtop height (~0.10 m above central table) so arms can
+        # reach over benches and interact with drawers/props anywhere in the lab.
         boxes = []
         for footprint in self.proxy_boxes:
             x, y, a, b = np.asarray(footprint) * 0.001
             if x >= -0.48 and a <= 0.59 and y >= -0.79 and b <= 0.1:
                 continue
-            boxes.append(((x + a) * 0.5, (y + b) * 0.5, 0.3, (a - x) * 0.5, (b - y) * 0.5, 1.1))
+            dx, dy = a - x, b - y
+            is_wall = min(dx, dy) <= 0.15
+            if is_wall:
+                boxes.append(((x + a) * 0.5, (y + b) * 0.5, 0.3, dx * 0.5, dy * 0.5, 1.1))
+            else:
+                boxes.append(((x + a) * 0.5, (y + b) * 0.5, -0.35, dx * 0.5, dy * 0.5, 0.45))
         boxes = np.array(boxes).reshape(-1, 6)
         self.mid = np.zeros((self.torso + 1 + len(boxes), 3))
         self.ext = np.zeros_like(self.mid)
@@ -345,9 +411,12 @@ class CollisionGuard:
         pts[1, axis] += sign * gap[axis]
         return gap[axis]
 
-    def _near(self, d, side, margin, sweep=None):
+    def _near(self, d, side, margin, sweep=None, allow_distal=False):
         self._boxes(d)
         a, b = self.pairs[side]
+        if allow_distal and side is not None and side not in self._distal_leases:
+            mask = ~(np.isin(a, self._hand_ids[side]) & np.isin(b, self.scene))
+            a, b = a[mask], b[mask]
         pad = (
             self.window
             if sweep is None and margin == CERTIFICATE
@@ -355,24 +424,39 @@ class CollisionGuard:
             if sweep is None
             else margin + sweep[a]
         )
-        for ix in self._candidates(a, b, pad):
-            g, h = a[ix], b[ix]
-            limit = pad[ix] if not np.isscalar(pad) else pad
-            dist = self._distance(d, g, h, limit)
-            if dist < limit:
-                yield g, h, dist
-        # Furniture boxes are static within a scene revision.
-        ids = self.robot if side is None else self.movable[side]
-        lo = self.torso + 1
-        root = d.xpos[self.mount] + [0.195, 0.234, 0.3]
-        near = np.flatnonzero((abs(self.mid[lo:] - root) - self.ext[lo:] < 1.45).all(axis=1)) + lo
-        for h in near:
-            for ix in self._candidates(ids, h, margin if sweep is None else margin + sweep[ids]):
-                g = ids[ix]
-                limit = margin if sweep is None else margin + sweep[g]
+        if len(a):
+            for ix in self._candidates(a, b, pad):
+                g, h = a[ix], b[ix]
+                limit = pad[ix] if not np.isscalar(pad) else pad
                 dist = self._distance(d, g, h, limit)
                 if dist < limit:
                     yield g, h, dist
+        # Furniture boxes are static within a scene revision.
+        ids = self.robot if side is None else self.movable[side]
+        if self._distal_leases or (allow_distal and side is not None):
+            skip = []
+            if side is None:
+                for leased in self._distal_leases:
+                    skip.append(self._hand_ids[leased])
+            elif allow_distal or side in self._distal_leases:
+                skip.append(self._hand_ids[side])
+                # Also exclude wrist link capsule from coarse navigation-box proxies
+                # so the hand can reach handles recessed against bench fronts.
+                wrist = self.m.body("r7" if side == "right" else "aux_r7").id
+                skip.append(np.flatnonzero(self.m.geom_bodyid == wrist))
+            if skip:
+                ids = ids[~np.isin(ids, np.concatenate(skip))]
+        lo = self.torso + 1
+        root = d.xpos[self.mount] + [0.195, 0.234, 0.3]
+        near = np.flatnonzero((abs(self.mid[lo:] - root) - self.ext[lo:] < 1.45).all(axis=1)) + lo
+        if len(ids):
+            for h in near:
+                for ix in self._candidates(ids, h, margin if sweep is None else margin + sweep[ids]):
+                    g = ids[ix]
+                    limit = margin if sweep is None else margin + sweep[g]
+                    dist = self._distance(d, g, h, limit)
+                    if dist < limit:
+                        yield g, h, dist
 
     def _external_speed(self, d, body, witness, normal):
         if body == 0 or self.m.body_rootid[body] in self.robot_roots:
@@ -465,12 +549,13 @@ class CollisionGuard:
             if self._distance(c.d, self.robot[i], self.torso, 0.004) < 0.004:
                 raise ValueError("机械臂过于接近躯干")
 
-    def check(self, c, side, q):
+    def check(self, c, side, q, allow_distal=False):
         self._pairs(c)
         # Submission, planning and dispatch can validate the very same
         # endpoint on a single tick. Cache only identical geometry and pose.
         key = (
             side,
+            bool(allow_distal),
             c.seq,
             c.scene_revision,
             q.tobytes(),
@@ -515,7 +600,7 @@ class CollisionGuard:
                 )
 
         evaluate(1.0)
-        if next(self._near(d, side, MIN_DISTANCE), None) is not None:
+        if next(self._near(d, side, MIN_DISTANCE, allow_distal=allow_distal), None) is not None:
             raise ValueError("目标违反碰撞净空")
         for _ in range(64):
             if not stack:
@@ -540,7 +625,10 @@ class CollisionGuard:
                 sweep[moving] = np.minimum(
                     sweep[moving], speed * width + 0.5 * total_arc * radius[moving] * width**2
                 )
-            if next(self._near(d, side, MIN_DISTANCE, sweep), None) is not None:
+            if (
+                next(self._near(d, side, MIN_DISTANCE, sweep, allow_distal=allow_distal), None)
+                is not None
+            ):
                 if width < 1 / 1024:
                     raise ValueError("双臂或环境扫掠净空不足")
                 stack.extend(((u + width / 2, width / 2), (u - width / 2, width / 2)))

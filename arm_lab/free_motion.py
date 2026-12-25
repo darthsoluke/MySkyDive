@@ -222,10 +222,17 @@ class FreeMotion:
         self.skills.tick_head()
         self.skills.tick_arms(previous_axes)
         self.gripper.regulate()
-        if previous_shift is self.shift:
-            mj.mj_step(self.m, self.d)
-        else:
-            self._moving_step(previous_shift, previous_rotation)
+        scene_physics = getattr(self, "scene_physics", None)
+        if scene_physics is not None:
+            scene_physics.apply_wrenches(self.d)
+        try:
+            if previous_shift is self.shift:
+                mj.mj_step(self.m, self.d)
+            else:
+                self._moving_step(previous_shift, previous_rotation)
+        finally:
+            if scene_physics is not None:
+                scene_physics.clear_wrenches(self.d)
         self.tcp_speed = (self.tcp - before) / self.m.opt.timestep
 
     def _cast(self, path, duration):

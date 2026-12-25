@@ -326,6 +326,17 @@ class ActionConstraints:
             raise ValueError("未知动作")
         if step.get("arm", "right") not in ("left", "right"):
             raise ValueError("手臂无效")
+        if "allow_contact" in step and (
+            op not in ("move", "reach") or not isinstance(step["allow_contact"], bool)
+        ):
+            raise ValueError("allow_contact 参数无效")
+        if "limit_n" in step and (
+            op not in ("move", "reach")
+            or type(step["limit_n"]) not in (int, float, np.float64, np.float32)
+            or not np.isfinite(step["limit_n"])
+            or not 0 < step["limit_n"] <= 40
+        ):
+            raise ValueError("接触力上限无效")
         for k, v in step.items():
             if k in (
                 "op",
@@ -341,6 +352,8 @@ class ActionConstraints:
             ):
                 if not isinstance(v, str):
                     raise ValueError("标识无效")
+            elif k == "allow_contact":
+                continue
             elif k in ("delta_position_mm", "target_mm", "perceived_mm", "angles", "direction"):
                 vector(v, (22 if op == "hand" else 7) if k == "angles" else 3)
             elif (
@@ -411,8 +424,9 @@ class ActionConstraints:
             angles = np.array([step.get(k, x) for k, x in zip(("roll", "pitch", "yaw"), initial)])
             if np.max(abs(angles)) > 3600:
                 raise ValueError("腕部旋转越界")
+            allow_contact = bool(step.get("allow_contact", False))
             if "arm" in step or not internal:
-                self.cartesian(side, np.r_[goal, angles])
+                self.cartesian(side, np.r_[goal, angles], allow_contact=allow_contact)
             else:
                 self.joints(
                     c._solve(goal, WORLD @ c.shoulder_rotation.T @ _orientation(angles) @ NEUTRAL)
@@ -479,13 +493,13 @@ class ActionConstraints:
         ):
             raise ValueError("单次微调过大")
 
-    def cartesian(self, side, target):
+    def cartesian(self, side, target, *, allow_contact=False):
         c = self.c
         if not np.isfinite(target).all() or abs(target[3:]).max() > 3600:
             raise ValueError("末端目标无效")
         q = c.wbc.solve(c, side, target)
         self.joints(q)
-        c.collision.check(c, side, q)
+        c.collision.check(c, side, q, allow_distal=allow_contact)
 
     def sweep_joints(self, start, end, side):
         # FK queries on an isolated scratch state, never on the simulated robot.

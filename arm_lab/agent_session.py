@@ -6,6 +6,7 @@ from io import BytesIO
 from uuid import uuid4
 
 from articulated import DRAWER
+from observation import thaw
 from perception_mode import PerceptionMode
 from physical_context import hidden_ids, model_state, redact
 from PIL import Image
@@ -56,8 +57,16 @@ class Session:
             image = Image.fromarray(view.rgba).convert("RGB").resize((1008, 630))
         image.save(buf, "JPEG", quality=86)
         catalog = view.catalog()
-        hidden=hidden_ids(view.cell.state(),catalog.values())
+        raw_state = view.cell.state()
+        hidden = hidden_ids(raw_state, catalog.values())
         state = self.observation(view.cell)
+        robot_frame = getattr(getattr(view.cell, "frame", None), "robot", None)
+        for field in ("nearby_geometry", "active_contacts"):
+            if field not in state:
+                if field in raw_state:
+                    state[field] = thaw(raw_state[field])
+                elif robot_frame is not None and field in robot_frame:
+                    state[field] = thaw(robot_frame[field])
         relevant = {
             self.selected,
             state["held"],
@@ -102,28 +111,33 @@ class Session:
                 if key not in hidden
             ]
             state.pop("bench_parking", None)
+            state.pop("nearby_geometry", None)
             state["perception_mode"] = "SIM_VISION"
             if self.world_model is not None:
                 state["world_model"] = self.world_model.export_context()
         self.observation_seq += 1
+        observed = {
+            "seq": view.cell.frame.seq,
+            "active_action": dict(view.cell.frame.execution.active_action or {}),
+            "phase": view.cell.frame.execution.state,
+            "held": state["held"],
+            "owners": list(view.cell.frame.grasp.owners),
+            "grasp_revision": view.cell.frame.grasp.revision,
+            "transfer_phase": view.cell.frame.grasp.transfer_phase,
+            "contacts": view.cell.frame.grasp.contacts,
+            "stable": view.cell.frame.grasp.stable,
+            "route_index": view.cell.frame.execution.route_index,
+            "progress": view.cell.frame.execution.progress,
+            "measurement_version": len(state["results"]),
+        }
+        for field in ("nearby_geometry", "active_contacts"):
+            if field in state:
+                observed[field] = state[field]
         payload = {
             "op": "plan",
             "events": True,
             "interjection": self.interjection,
-            "observed": {
-                "seq": view.cell.frame.seq,
-                "active_action": dict(view.cell.frame.execution.active_action or {}),
-                "phase": view.cell.frame.execution.state,
-                "held": state["held"],
-                "owners": list(view.cell.frame.grasp.owners),
-                "grasp_revision": view.cell.frame.grasp.revision,
-                "transfer_phase": view.cell.frame.grasp.transfer_phase,
-                "contacts": view.cell.frame.grasp.contacts,
-                "stable": view.cell.frame.grasp.stable,
-                "route_index": view.cell.frame.execution.route_index,
-                "progress": view.cell.frame.execution.progress,
-                "measurement_version": len(state["results"]),
-            },
+            "observed": observed,
             "kind": "foreground",
             "session_id": self.session_id,
             "epoch": self.epoch,
@@ -149,8 +163,26 @@ class Session:
                 "last_action": self.steps[-1]["action"] if self.steps else None,
             }
         if hidden:
-            for k in ("objects","observed","state","previous","selected","feedback","interjection"):
-                if k in payload:payload[k]=redact(payload[k],hidden)
+            for k in (
+                "objects",
+                "observed",
+                "state",
+                "previous",
+                "selected",
+                "feedback",
+                "interjection",
+            ):
+                if k in payload:
+                    payload[k] = redact(payload[k], hidden)
+            for container in (payload.get("state"), payload.get("observed")):
+                if isinstance(container, dict):
+                    for field in ("nearby_geometry", "active_contacts"):
+                        if isinstance(container.get(field), list):
+                            container[field] = [
+                                item
+                                for item in container[field]
+                                if item != {} and item is not None
+                            ]
         return payload
 
     def record(self, cell, run):

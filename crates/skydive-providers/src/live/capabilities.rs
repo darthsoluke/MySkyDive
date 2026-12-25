@@ -39,6 +39,7 @@ fn parameters(name: &str) -> &'static [&'static str] {
             "force_n",
             "limit_n",
             "offset_mm",
+            "max_distance_mm",
         ],
         "compliant_move" => &[
             "part",
@@ -50,6 +51,7 @@ fn parameters(name: &str) -> &'static [&'static str] {
             "force_n",
             "limit_n",
             "offset_mm",
+            "stiffness",
         ],
         "apply_wrench" => &[
             "part",
@@ -60,6 +62,8 @@ fn parameters(name: &str) -> &'static [&'static str] {
             "torque_nm",
             "limit_n",
             "offset_mm",
+            "duration_s",
+            "max_travel_mm",
         ],
         "slide" => &[
             "part",
@@ -84,40 +88,67 @@ fn parameters(name: &str) -> &'static [&'static str] {
     }
 }
 
+fn is_object_optional(name: &str) -> bool {
+    matches!(name, "approach_contact" | "compliant_move" | "apply_wrench")
+}
+
 pub fn valid_physical(name: &str, args: &Value) -> bool {
-    let Some(obj) = args["object"].as_str() else {
+    let Some(map) = args.as_object() else {
         return false;
     };
-    let target = args["target"].as_str();
+    let obj = match map.get("object") {
+        None => None,
+        Some(v) => match v.as_str() {
+            Some(s) if !s.is_empty() => Some(s),
+            _ => return false,
+        },
+    };
+    let target = map.get("target").and_then(Value::as_str);
     let drawer = "dry_bench_4_top";
-    if obj.is_empty()
-        || target == Some(obj)
-        || !match name {
-            "slide" => matches!(obj, "dry_bench_4_top" | "trolley"),
-            "rotate" => matches!(obj, "dial" | "oven_2_door"),
-            "insert" => matches!(
-                target,
-                Some(
-                    "cup_6" | "cup_7" | "dish_10" | "cylinder_8" | "cylinder_9" | "dry_bench_4_top"
-                )
-            ),
-            "support" => obj == drawer,
-            "tool_use" => {
-                matches!(obj, "marker" | "rod_14" | "fork_15")
-                    && matches!(target, Some("button" | "cap_13"))
-            }
-            "approach_contact" | "apply_wrench" | "compliant_move" => true,
-            _ => false,
-        }
-    {
+    if obj.is_some() && target == obj {
         return false;
     }
-    args.as_object().unwrap().iter().all(|(k, v)| {
+    let op_ok = match name {
+        "slide" => matches!(obj, Some("dry_bench_4_top" | "trolley")),
+        "rotate" => matches!(obj, Some("dial" | "oven_2_door")),
+        "insert" => {
+            obj.is_some()
+                && matches!(
+                    target,
+                    Some(
+                        "cup_6"
+                            | "cup_7"
+                            | "dish_10"
+                            | "cylinder_8"
+                            | "cylinder_9"
+                            | "dry_bench_4_top"
+                    )
+                )
+        }
+        "support" => obj == Some(drawer),
+        "tool_use" => {
+            matches!(obj, Some("marker" | "rod_14" | "fork_15"))
+                && matches!(target, Some("button" | "cap_13"))
+        }
+        "approach_contact" | "compliant_move" | "apply_wrench" => {
+            obj.is_some() || map.contains_key("direction")
+        }
+        _ => false,
+    };
+    if !op_ok {
+        return false;
+    }
+    map.iter().all(|(k, v)| {
         let k = k.as_str();
         let range = |lo: f64, hi: f64| v.as_f64().is_some_and(|n| (lo..=hi).contains(&n));
+        let gt_le = |lo: f64, hi: f64| v.as_f64().is_some_and(|n| n > lo && n <= hi);
         match k {
-            "object" => v.is_string(),
-            "arm" => v == if name == "support" { "left" } else { "right" },
+            "object" => v.as_str().is_some_and(|s| !s.is_empty()),
+            "arm" => match name {
+                "support" => v == "left",
+                _ if is_object_optional(name) => matches!(v.as_str(), Some("left" | "right")),
+                _ => v == "right",
+            },
             "context_version" => v.is_u64(),
             _ if !parameters(name).contains(&k) => false,
             "part" | "target" => v.as_str().is_some_and(|s| !s.is_empty()),
@@ -128,13 +159,19 @@ pub fn valid_physical(name: &str, args: &Value) -> bool {
                     v == "open" || v == "close"
                 }
             }
-            "force_n" => range(0., 20.) && !range(0., 0.),
-            "limit_n" => range(0., 40.) && !range(0., 0.),
-            "torque_nm" => matches!(obj, "dial" | "oven_2_door") && range(-2., 2.),
+            "force_n" => gt_le(0., 20.),
+            "limit_n" => gt_le(0., 40.),
+            "max_distance_mm" => gt_le(0., 500.),
+            "duration_s" => gt_le(0., 10.),
+            "max_travel_mm" => gt_le(0., 200.),
+            "stiffness" => range(50., 4000.),
+            "torque_nm" => {
+                obj.is_none_or(|o| matches!(o, "dial" | "oven_2_door")) && range(-2., 2.)
+            }
             "speed_mm_s" => range(5., 350.),
             "angle_deg" => range(-90., 90.) && !range(0., 0.),
             "distance_mm" => range(-300., 300.) && (name != "slide" || !range(0., 0.)),
-            _ => v.as_array().is_some_and(|a| {
+            "direction" | "tangent" | "offset_mm" | "target_mm" => v.as_array().is_some_and(|a| {
                 a.len() == 3
                     && a.iter().all(|x| {
                         x.as_f64()
@@ -143,6 +180,7 @@ pub fn valid_physical(name: &str, args: &Value) -> bool {
                     && (!matches!(k, "direction" | "tangent")
                         || a.iter().any(|x| x.as_f64().unwrap().abs() > 1e-8))
             }),
+            _ => false,
         }
     })
 }
@@ -175,7 +213,7 @@ impl Capabilities {
             text.push_str(" Use arm left or right to operate one side. Default reach and move use right. Use handoff(object,from,to) for a held bottle, jar or cube. Check owners and transfer phase with observe. Never issue open or release to simulate a handoff. Wait for independent support before requesting further actions.");
         }
         if self.physical_ops {
-            text.push_str(" Use physical tools only on observed IDs. slide opens or closes the drawer. Ask request_plan to inspect an open drawer before identifying contents, and for pick or place. Use observe to verify actual contact, stroke, angle and failure stage. Never infer success from acceptance.");
+            text.push_str(" Use physical tools on observed IDs, or call object-free approach_contact, compliant_move, apply_wrench with a 3D direction and arm (left or right), or reach/move with allow_contact and limit_n to physically probe and manipulate room objects. slide opens or closes the drawer. Ask request_plan to inspect an open drawer before identifying contents, and for pick or place. Use observe to inspect nearby_geometry, active_contacts, stroke, angle and failure stage. Never infer success from acceptance.");
         }
         text
     }
@@ -215,6 +253,18 @@ impl Capabilities {
                     (Some("left"), Some("right")) | (Some("right"), Some("left"))
                 );
         }
+        if matches!(name, "reach" | "move") {
+            if let Some(ac) = args.get("allow_contact") {
+                if !ac.is_boolean() {
+                    return false;
+                }
+            }
+            if let Some(ln) = args.get("limit_n") {
+                if !ln.as_f64().is_some_and(|n| n > 0.0 && n <= 40.0) {
+                    return false;
+                }
+            }
+        }
         TOOLS.contains(&name) || (self.bimanual && name == "move")
     }
     pub fn declarations(self, non_blocking: bool) -> Vec<Value> {
@@ -228,7 +278,13 @@ impl Capabilities {
         let fields: &[(&str, &str)] = match name {
             "gaze" => &[("head_pitch", "number"), ("head_yaw", "number")],
             "track" => &[("target_id", "string"), ("delta_position_mm", "array")],
-            "reach" | "move" => &[("x", "number"), ("y", "number"), ("z", "number")],
+            "reach" | "move" => &[
+                ("x", "number"),
+                ("y", "number"),
+                ("z", "number"),
+                ("allow_contact", "boolean"),
+                ("limit_n", "number"),
+            ],
             "amend" => &[
                 ("delta_position_mm", "array"),
                 ("speed_scale", "number"),
@@ -269,10 +325,15 @@ impl Capabilities {
             }
         }
         if PHYSICAL.contains(&name) {
-            required.push("object");
+            if !is_object_optional(name) {
+                required.push("object");
+            }
             props["object"] = json!({"type":"string"});
-            props["arm"] =
-                json!({"type":"string","enum":[if name=="support"{"left"}else{"right"}]});
+            props["arm"] = if is_object_optional(name) {
+                json!({"type":"string","enum":["left","right"]})
+            } else {
+                json!({"type":"string","enum":[if name=="support"{"left"}else{"right"}]})
+            };
             for &k in parameters(name) {
                 props[k] = match k {
                     "target" => {

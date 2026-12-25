@@ -197,7 +197,20 @@ class LabWorld(SceneLayout):
             elif obj.detached:
                 flags.append("已拆离")
             if obj.parts & OPENING or "dial" in obj.parts or "lift" in obj.parts:
-                flags.append("静态背景（仅导航）")
+                added = False
+                if (obj.parts & OPENING or "lift" in obj.parts) and obj.opened > 0.005:
+                    label = (
+                        "物理抽屉/门"
+                        if obj.parts & {"drawer", "door", "slide"}
+                        else "物理开合"
+                    )
+                    flags.append(f"{label} {obj.opened * 100:.0f}%")
+                    added = True
+                if "dial" in obj.parts and abs(obj.dial) > 0.5:
+                    flags.append(f"物理旋钮 {obj.dial:.0f}°")
+                    added = True
+                if not added:
+                    flags.append("物理交互（接触驱动）")
             elif obj.parts & POWER:
                 flags.append("运行" if obj.power else "关停")
             if "liquid" in obj.parts:
@@ -354,8 +367,7 @@ class LabWorld(SceneLayout):
         o = self.objects[key]
         if action in ("open", "close", "toggle", "turn", "lift", "lower"):
             raise ValueError(
-                "该部件为静态装饰背景，未接入物理关节，禁止隔空动画；"
-                "请操作干燥台真实物理机构（抽屉 dry_bench_4_top / 烘箱门 oven_2_door / 按钮 button / 旋钮 dial / 转运车 trolley）"
+                "禁止隔空动画；请通过 G1 灵巧手或手持工具真实物理接触驱动该部件"
             )
         if o.damage and action not in ("repair", "restore"):
             raise ValueError("物体已损坏，可以修复或重置")

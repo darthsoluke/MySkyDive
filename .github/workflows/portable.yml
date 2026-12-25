@@ -116,6 +116,9 @@ jobs:
           python arm_lab/test_sim_vision.py
           python arm_lab/test_skill_policy.py
           python arm_lab/test_shadow_backend.py
+          python arm_lab/test_scene_physics.py
+          python arm_lab/test_free_contact.py
+          python arm_lab/test_arbitrary_interaction.py
       - name: Exercise native graphics context
         if: runner.os == 'macOS'
         working-directory: arm_lab

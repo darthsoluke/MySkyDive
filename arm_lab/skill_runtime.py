@@ -188,6 +188,9 @@ class GazeSkill(DriveSkill):
 
 class MoveSkill(Segment):
     def __init__(self, c, step):
+        self.side = step.get("arm", "right")
+        self.allow_contact = bool(step.get("allow_contact", False))
+        self.limit_n = float(step.get("limit_n", 20.0))
         start = np.r_[c.tcp, c.motion_state()["orientation_deg"]]
         goal = np.array(
             [step[k] for k in "xyz"] + [step.get(k, 0) for k in ("roll", "pitch", "yaw")], float
@@ -289,6 +292,8 @@ class ArmChannel(Segment):
 
     def __init__(self, c, a):
         self.side = a["arm"]
+        self.allow_contact = bool(a.get("allow_contact", False))
+        self.limit_n = float(a.get("limit_n", 20.0))
         start = c.wbc.pose(c, self.side)
         self.kind = a["op"]
         self.target_id = a.get("target_id")
@@ -335,7 +340,7 @@ class ArmChannel(Segment):
             goal[:3] += reference(
                 c, a.get("reference_frame", "robot_base"), self.target_id
             ) @ vector(a["delta_position_mm"], 3)
-        c.guard.cartesian(self.side, goal)
+        c.guard.cartesian(self.side, goal, allow_contact=self.allow_contact)
         if self.tracking:
             self.offset = goal[:3] - c.guard.release.target(self.target_id)
         self.retarget(goal, max(0.18, (self.total - self.tick) * self.dt * self.scale / scale))
@@ -392,24 +397,41 @@ class SkillRuntime:
         # Install the channel during admission. A cancellation before the
         # first tick must not be overwritten by deferred generator setup.
         self.channels[side] = ch
+        if ch.allow_contact:
+            c.collision.allow_distal(c, side, ch.limit_n, c.seq + ch.total + 100)
         return self.wait_arm(side)
 
     def wait_arm(self, side):
         c = self.c
-        while side in self.channels:
-            ch = self.channels[side]
-            c.progress = ch.tick / ch.total
-            if ch.settling >= 45:
-                err = c.wbc.pose(c, side) - ch.goal
-                if np.linalg.norm(err[:3]) < 2 and np.max(abs((err[3:] + 180) % 360 - 180)) < 1:
-                    break
-                if ch.settling > 500:
-                    raise ValueError("手臂未能在安全范围内到位")
-            yield
-        self.channels.pop(side, None)
-        c.wbc.reset(side)
-        if side == "right":
-            c.p = c.tcp.copy()
+        granted = bool(
+            side in self.channels and self.channels[side].allow_contact
+        )
+        try:
+            while side in self.channels:
+                ch = self.channels[side]
+                c.progress = ch.tick / ch.total
+                if ch.settling >= 45:
+                    err = c.wbc.pose(c, side) - ch.goal
+                    if (
+                        np.linalg.norm(err[:3]) < 2
+                        and np.max(abs((err[3:] + 180) % 360 - 180)) < 1
+                    ):
+                        break
+                    if ch.allow_contact and (
+                        c.touch[side].points > 0
+                        or np.linalg.norm(c.touch[side].wrench[:3]) > 0.3
+                    ):
+                        break
+                    if ch.settling > 500:
+                        raise ValueError("手臂未能在安全范围内到位")
+                yield
+        finally:
+            self.channels.pop(side, None)
+            if granted:
+                c.collision.allow(c, side, None)
+            c.wbc.reset(side)
+            if side == "right":
+                c.p = c.tcp.copy()
 
     def steer_arm(self, cmd):
         c = self.c
@@ -431,6 +453,8 @@ class SkillRuntime:
             self.admit(cmd)
             self.channels.pop(side, None)
             self.arbiter.release(group)
+            if (old and old.allow_contact) or side in c.collision._distal_leases:
+                c.collision.allow(c, side, None)
             c.wbc.reset(side)
             if side == "right":
                 c.p = c.tcp.copy()
@@ -447,6 +471,10 @@ class SkillRuntime:
                     ch.retarget(ch.goal, ch.duration)
             self.admit(cmd)
             self.channels[side] = ch
+            if ch.allow_contact:
+                c.collision.allow_distal(c, side, ch.limit_n, c.seq + (ch.total - ch.tick) + 100)
+            elif old and old.allow_contact:
+                c.collision.allow(c, side, None)
             if op == "track" and ch.target_id == "tracking_tray":
                 c.guard.release.required = True
         c.expected = None
@@ -514,8 +542,11 @@ class SkillRuntime:
         }.get(a["op"], "motion")
 
     def locks(self, a):
-        from primitives import handles
+        from primitives import handles, is_free_contact
 
+        if is_free_contact(a):
+            arm = a.get("arm", "right")
+            return (arm + "_arm", arm + "_hand")
         if handles(self.c, a) and a["op"] not in (
             "support",
             "place",
@@ -554,6 +585,11 @@ class SkillRuntime:
         self.redirected = False
         self.target_id = c.action.get("target_id")
         self.target_revision = c.action.get("target_revision")
+        distal_side = (
+            skill.side if isinstance(skill, MoveSkill) and skill.allow_contact else None
+        )
+        if distal_side is not None:
+            c.collision.allow_distal(c, distal_side, skill.limit_n, c.seq + skill.total + 100)
         if isinstance(skill, DriveSkill):
             c._body_goal = c.body_axes.copy()
             c._body_goal[skill.indices] = skill.goal
@@ -562,9 +598,12 @@ class SkillRuntime:
                 self.active.apply(c)
                 c.progress = self.active.tick / self.active.total
                 yield
+            self.active = None
+            yield from c._wait(0.12 if isinstance(skill, DriveSkill) else 0.095)
         finally:
             self.active = None
-        yield from c._wait(0.12 if isinstance(skill, DriveSkill) else 0.095)
+            if distal_side is not None:
+                c.collision.allow(c, distal_side, None)
 
     def tick_head(self):
         if isinstance(self.active, TrackSkill) and self.active.lost:
@@ -734,11 +773,15 @@ class SkillRuntime:
                 skill.scale = scale
                 skill.sweep(c)
                 if isinstance(skill, MoveSkill) and "delta_position_mm" in a:
-                    c.guard.cartesian("right", goal)
+                    c.guard.cartesian("right", goal, allow_contact=skill.allow_contact)
                 self.admit(cmd)
                 if cmd.source == CommandSource.SKILL:
                     c.trim = True
                 self.active = skill
+                if isinstance(skill, MoveSkill) and skill.allow_contact:
+                    c.collision.allow_distal(
+                        c, skill.side, skill.limit_n, c.seq + (skill.total - skill.tick) + 100
+                    )
                 self.target_id = a.get("target_id", self.target_id)
                 self.target_revision = a.get("target_revision", self.target_revision)
                 if isinstance(skill, DriveSkill):

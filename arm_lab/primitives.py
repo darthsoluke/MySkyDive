@@ -21,8 +21,103 @@ from grasp_controller import CONFIG, synergy
 from mechanism_observer import contents, load, support_force, weight
 from physical_world import STATION
 
+FREE_OPS = ("approach_contact", "compliant_move", "apply_wrench")
+
+
+def is_free_contact(a):
+    op = a.get("op")
+    if op not in FREE_OPS:
+        return False
+    key = a.get("object")
+    return (
+        key is None
+        or (key not in MECHANISMS and key not in STATION)
+        or a.get("arm") == "left"
+        or bool(a.get("free_pose"))
+    )
+
+
+def _is_num(value):
+    return type(value) in (int, float, np.float64, np.float32) and bool(np.isfinite(value))
+
+
+def _check_vec3(value, nonzero=False):
+    x = np.asarray(value, dtype=float)
+    if x.shape != (3,) or not np.isfinite(x).all():
+        raise ValueError("无效向量")
+    if nonzero and np.linalg.norm(x) < 1e-8:
+        raise ValueError("方向无效")
+    return x
+
+
+def _validate_free_contact(c, a):
+    op = a["op"]
+    if c.dex.mode or c.fabric:
+        raise ValueError("请返回实验台工作区")
+    if a.get("arm", "right") not in ("left", "right"):
+        raise ValueError("未知手臂")
+    if "object" in a and a["object"] is not None and not isinstance(a["object"], str):
+        raise ValueError("物理对象标识无效")
+    if "free_pose" in a and not isinstance(a["free_pose"], bool):
+        raise ValueError("free_pose 必须为布尔值")
+    for k in ("direction", "tangent", "delta_mm", "normal"):
+        if k in a:
+            _check_vec3(a[k], nonzero=True)
+    for k in ("target_mm", "offset_mm"):
+        if k in a:
+            x = _check_vec3(a[k])
+            if k == "offset_mm" and abs(x).max() > 80:
+                raise ValueError("无效向量")
+
+    if op == "approach_contact":
+        if "direction" not in a and "target_mm" not in a:
+            raise ValueError("需要探测方向或目标位置")
+        if "max_distance_mm" in a and (
+            not _is_num(a["max_distance_mm"]) or not 5 <= a["max_distance_mm"] <= 450
+        ):
+            raise ValueError("探测距离超出范围")
+        if "speed_mm_s" in a and (not _is_num(a["speed_mm_s"]) or not 5 <= a["speed_mm_s"] <= 250):
+            raise ValueError("速度超出范围")
+        if "force_n" in a and (not _is_num(a["force_n"]) or not 0.1 <= a["force_n"] <= 20):
+            raise ValueError("接触力超出范围")
+        if "limit_n" in a and (not _is_num(a["limit_n"]) or not 1 <= a["limit_n"] <= 40):
+            raise ValueError("力限超出范围")
+    elif op == "compliant_move":
+        if not any(k in a for k in ("direction", "tangent", "delta_mm")):
+            raise ValueError("需要柔顺运动方向")
+        if "distance_mm" in a and (
+            not _is_num(a["distance_mm"]) or not 0 < abs(a["distance_mm"]) <= 450
+        ):
+            raise ValueError("运动距离超出范围")
+        if "speed_mm_s" in a and (not _is_num(a["speed_mm_s"]) or not 5 <= a["speed_mm_s"] <= 250):
+            raise ValueError("速度超出范围")
+        if "force_n" in a and (not _is_num(a["force_n"]) or not 0 <= a["force_n"] <= 25):
+            raise ValueError("预紧力超出范围")
+        if "limit_n" in a and (not _is_num(a["limit_n"]) or not 0 < a["limit_n"] <= 40):
+            raise ValueError("力限超出范围")
+        if "stiffness" in a and (not _is_num(a["stiffness"]) or not 0 <= a["stiffness"] <= 5000):
+            raise ValueError("刚度超出范围")
+    elif op == "apply_wrench":
+        if "direction" not in a:
+            raise ValueError("需要施力方向")
+        if "force_n" in a and (not _is_num(a["force_n"]) or not 0.2 <= a["force_n"] <= 25):
+            raise ValueError("施力超出范围")
+        if "duration_s" in a and (
+            not _is_num(a["duration_s"]) or not 0.05 <= a["duration_s"] <= 5.0
+        ):
+            raise ValueError("施力时长超出范围")
+        if "limit_n" in a and (not _is_num(a["limit_n"]) or not 0 < a["limit_n"] <= 40):
+            raise ValueError("力限超出范围")
+        if "max_travel_mm" in a and (
+            not _is_num(a["max_travel_mm"]) or not 1 <= a["max_travel_mm"] <= 450
+        ):
+            raise ValueError("最大行程超出范围")
+
 
 def validate(c, a):
+    if is_free_contact(a):
+        _validate_free_contact(c, a)
+        return
     op = a["op"]
     key = a.get("object", c.held)
     if not isinstance(key, str) or ("part" in a and not isinstance(a["part"], str)):
@@ -149,41 +244,64 @@ class PrimitiveRuntime:
 
     def run(self, a):
         c = self.c
-        self.key = key = a.get("object", c.held)
+        free = is_free_contact(a)
+        arm = a.get("arm", "right")
+        self.key = key = a.get("object") if free else a.get("object", c.held)
         self.op = op = a["op"]
         self.offset = np.array(a.get("offset_mm", [0, 0, 0]), float)
         self.correction = self.offset.copy()
         self.last = {"object": key, "op": op, "peak_n": 0.0}
+        if free:
+            self.last["arm"] = arm
         self.running = True
         self.enter("Acquire")
         try:
             self.enter("Plan")
-            if c.held and op not in ("support", "tool_use", "place", "return", "insert", "inspect"):
-                raise ValueError("请保持持物并先完成放置")
-            if op == "navigate":
-                yield from dock(c, key)
-            elif op == "inspect":
-                if key==DRAWER:
-                    if c.mechanisms.drawer.qpos[0]<.240:
-                        raise ValueError("Reobserve · 抽屉未充分打开")
-                    c.inspected_drawer=float(c.mechanisms.drawer.qpos[0])
-                self.last["contents"] = contents(c, key)
-            elif op == "pick":
-                yield from self.pick(key, perceived_mm=a.get("perceived_mm"))
-            elif op in ("insert", "place", "return"):
-                yield from self.place(a)
-            elif op == "tool_use":
-                from tool_control import use
+            if free:
+                if c.held and c.gripper.side == arm and not a.get("free_pose"):
+                    raise ValueError("请保持持物并先完成放置")
+                import free_contact
 
-                yield from use(self, a)
-            elif op == "support":
-                yield from self.support(a)
-            elif key in MECHANISMS:
-                yield from self.mechanism(a)
-            elif op in ("approach_contact", "apply_wrench", "compliant_move"):
-                yield from self.surface(a)
+                if op == "approach_contact":
+                    yield from free_contact.approach_contact(c, a)
+                elif op == "compliant_move":
+                    yield from free_contact.compliant_move(c, a)
+                elif op == "apply_wrench":
+                    yield from free_contact.apply_wrench(c, a)
             else:
-                raise ValueError("需要接触机构")
+                if c.held and op not in (
+                    "support",
+                    "tool_use",
+                    "place",
+                    "return",
+                    "insert",
+                    "inspect",
+                ):
+                    raise ValueError("请保持持物并先完成放置")
+                if op == "navigate":
+                    yield from dock(c, key)
+                elif op == "inspect":
+                    if key == DRAWER:
+                        if c.mechanisms.drawer.qpos[0] < 0.240:
+                            raise ValueError("Reobserve · 抽屉未充分打开")
+                        c.inspected_drawer = float(c.mechanisms.drawer.qpos[0])
+                    self.last["contents"] = contents(c, key)
+                elif op == "pick":
+                    yield from self.pick(key, perceived_mm=a.get("perceived_mm"))
+                elif op in ("insert", "place", "return"):
+                    yield from self.place(a)
+                elif op == "tool_use":
+                    from tool_control import use
+
+                    yield from use(self, a)
+                elif op == "support":
+                    yield from self.support(a)
+                elif key in MECHANISMS:
+                    yield from self.mechanism(a)
+                elif op in ("approach_contact", "apply_wrench", "compliant_move"):
+                    yield from self.surface(a)
+                else:
+                    raise ValueError("需要接触机构")
             self.enter("Complete")
             if op not in ("navigate", "inspect") and a.get("action") != "release":
                 c.emit("contact_verified", **self.last)
@@ -197,8 +315,12 @@ class PrimitiveRuntime:
             raise
         finally:
             self.running = False
-            c.wbc.reset("right")
-            c.collision.allow(c, "right", None)
+            if free:
+                c.wbc.reset(arm)
+                c.collision.allow(c, arm, None)
+            else:
+                c.wbc.reset("right")
+                c.collision.allow(c, "right", None)
             c.p = c.tcp.copy()
 
     def mechanism(self, a):

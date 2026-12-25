@@ -161,8 +161,14 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
         self.contacts = ContactGraph(self)
         self.mechanisms = Articulated(self)
         from primitives import PrimitiveRuntime
+        from scene_physics import ScenePhysicsPool
 
         self.primitive = PrimitiveRuntime(self)
+        if not hasattr(self, "scene_physics"):
+            self.scene_physics = ScenePhysicsPool(self)
+        else:
+            self.scene_physics.reset()
+        self._last_scene_contact_objects = frozenset()
         self.support = None
         self.inspected_drawer=None
         self.update_obstacles()
@@ -375,6 +381,8 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             "failure":self.error,
             "support": "left" if self.support is not None else None,
             "contact_result": self.primitive.last.copy(),
+            "active_contacts": self.scene_physics.contact_summary(),
+            "nearby_geometry": self.scene_physics.describe_nearby(self),
             "mechanism_revision": self.mechanisms.mechanism_revision,
             "contact_revision": self.contacts.contact_revision,
             "tcp_mm": self.tcp.round(1).tolist(),
@@ -933,6 +941,22 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             self.drive()
             self.tray.update(self)
             self.contacts.update(self)
+            scene_hits = self.scene_physics.step(self, inject_wrenches=False)
+            if scene_hits:
+                seen = frozenset(hit.object_id for hit in scene_hits)
+                for obj_id in seen - self._last_scene_contact_objects:
+                    top = max((h for h in scene_hits if h.object_id == obj_id), key=lambda h: h.normal_n)
+                    self.emit(
+                        "scene_contact",
+                        object=obj_id,
+                        arm=top.arm,
+                        finger=top.finger,
+                        peak_n=round(float(top.normal_n), 3),
+                        state_value=round(float(top.state_value), 3),
+                    )
+                self._last_scene_contact_objects = seen
+            elif self._last_scene_contact_objects:
+                self._last_scene_contact_objects = frozenset()
             if self.support is not None:
                 self.primitive.monitor_support()
             if self.collision.allowed:

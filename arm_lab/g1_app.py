@@ -36,6 +36,7 @@ from flow import Flow, Mark
 from lab_world import VERBS
 from live_client import MODELS, LiveClient
 from live_context import LiveContext
+from physical_world import CATALOG
 from planner_client import PlannerClient
 from planning_track import PlanningTrack
 from PyQt6.QtCore import QSettings, QSignalBlocker, QStandardPaths, Qt, QTimer
@@ -874,6 +875,27 @@ class Lab(QMainWindow):
                 self.trace.handoff(event.detail["phase"], self.cell.frame)
             if event.kind == "contact_verified":
                 self.trace.contact_evidence(event.detail)
+            if event.kind == "scene_contact":
+                d = event.detail or {}
+                parts = [
+                    d.get("arm"),
+                    d.get("object") or d.get("target") or d.get("body") or d.get("geom"),
+                    d.get("part") or d.get("stage"),
+                ]
+                force = d.get("force_n", d.get("peak_n"))
+                if isinstance(force, (int, float)):
+                    parts.append(f"接触力 {force:.2f} N")
+                disp = d.get("displacement_mm", d.get("travel_mm", d.get("delta_mm")))
+                if isinstance(disp, (int, float)):
+                    parts.append(f"位移 {disp:.1f} mm")
+                if isinstance(d.get("angle_deg"), (int, float)):
+                    parts.append(f"角度 {d['angle_deg']:.1f}°")
+                if d.get("reason") or d.get("message"):
+                    parts.append(str(d.get("reason") or d.get("message")))
+                self.trace.add(
+                    "物理接触",
+                    " · ".join(str(x) for x in parts if x) or "检测到场景接触",
+                )
             if event.kind == "primitive" and event.detail.get("stage") in (
                 "Blocked",
                 "LostContact",
@@ -1026,7 +1048,9 @@ class Lab(QMainWindow):
             if not isinstance(step, dict) or not isinstance(step.get("op"), str):
                 self.report_error("模型动作格式无效，请重试。")
                 return
-            if any(step[key] not in catalog for key in ("object", "target") if key in step):
+            if any(
+                step[key] not in catalog for key in ("object", "target") if step.get(key) is not None
+            ):
                 self.report_error("计划引用的物体已不在场景中，请重新选择。")
                 return
         self.trace.add(
@@ -1199,6 +1223,16 @@ class Lab(QMainWindow):
                 add("转动头部", {"op": "body", "head_yaw": 45})
             else:
                 add("驶向这里", {"op": "navigate", "object": key})
+                if key not in CATALOG and obj["role"] in ("fixture", "movable"):
+                    menu.addAction(
+                        "让模型自己想办法物理操作",
+                        lambda checked=False, name=obj["name"]: (
+                            self.prompt.setText(
+                                f"请走过去，自己规划站位、伸手真实接触并操作{name}（严禁隔空动画，用双手真实接触完成）"
+                            ),
+                            self.prompt.setFocus(),
+                        ),
+                    )
             for op in obj["actions"]:
                 if op in VERBS and op not in ("break", "repair", "restore"):
                     interact(op)
