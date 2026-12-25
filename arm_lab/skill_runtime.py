@@ -368,6 +368,15 @@ class ArmChannel(Segment):
                 c.d.site(c.jmap.side(self.side).tcp_site).xpos * 1000,
                 c.guard.release.observation,
             )
+        if self.allow_contact and self.tick < self.total:
+            if c.collision.external_contact_force(c, self.side) >= 0.32 * self.limit_n:
+                self.goal = c.wbc.pose(c, self.side).copy()
+                grp = c.jmap.side(self.side).arm
+                c.d.ctrl[grp.ctrl] = c.d.qpos[grp.qpos]
+                c.wbc.reset(self.side)
+                self.tick = self.total
+                self.settling += 1
+                return self.goal
         if self.tick >= self.total:
             self.settling += 1
             return self.goal
@@ -479,7 +488,7 @@ class SkillRuntime:
             self.admit(cmd)
             self.channels[side] = ch
             if ch.allow_contact:
-                c.collision.allow_distal(c, side, ch.limit_n, c.seq + (ch.total - ch.tick) + 100)
+                c.collision.allow_distal(c, side, ch.limit_n, c.seq + (ch.total - ch.tick) + 10000)
             elif old and old.allow_contact:
                 c.collision.allow(c, side, None)
             if op == "track" and ch.target_id == "tracking_tray":

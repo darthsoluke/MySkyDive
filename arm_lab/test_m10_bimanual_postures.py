@@ -31,7 +31,8 @@ class M10BimanualAndPostureTests(unittest.TestCase):
 
     def test_1_all_8_semantic_hand_postures_within_bounds(self):
         c = self.c
-        self.assertEqual(len(POSTURE_NAMES), 8)
+        self.assertEqual(len(POSTURE_NAMES), 9)
+        self.assertIn("palm_cup", POSTURE_NAMES)
         for posture in POSTURE_NAMES:
             angles = posture_angles_deg(posture)
             self.assertEqual(len(angles), 22)

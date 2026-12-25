@@ -104,7 +104,16 @@ class Flow(QWidget):
         self.ranges = []
         for step in plan:
             op = step["op"]
-            end = "放到 " + step["target"][-1].upper() if op == "transfer" else OP.get(op, op)
+            if op == "transfer":
+                tgt = step.get("target", "")
+                end = {
+                    "left_palm": "放入左手掌",
+                    "g1_left": "放入左手掌",
+                    "right_palm": "放入右手掌",
+                    "g1_right": "放入右手掌",
+                }.get(tgt, "放到 " + (tgt[-1].upper() if tgt else "?"))
+            else:
+                end = OP.get(op, op)
             if op == "interact":
                 from lab_world import VERBS
 

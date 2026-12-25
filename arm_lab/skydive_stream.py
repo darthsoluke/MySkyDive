@@ -320,8 +320,13 @@ class SkyDiveStream:
         compact_state = {
             "tcp_mm": [round(float(v), 1) for v in raw_state.get("tcp_mm", (0, 0, 0))],
             "left_tcp_mm": [round(float(v), 1) for v in raw_state.get("left_tcp_mm", (0, 0, 0))],
+            "arm_workspace": {
+                "right": "x<=220 (cube/jar/bottle/vial_*/station_a|b|c)",
+                "left": "x>220 (measuring_set/measure_*/left_palm)",
+            },
             "held": held_obj,
             "held_arm": held_arm,
+            "palm_hold": raw_state.get("palm_hold"),
             "busy": bool(raw_state.get("busy")),
             "active_action": active_action,
             "progress": progress,
@@ -553,6 +558,7 @@ class SkyDiveStream:
                 type=result.get("type"),
                 status=result.get("status"),
                 message=result.get("message"),
+                rejected=result.get("rejected") or [],
                 first_action_ms=result.get("first_action_ms"),
                 ms=result.get("ms"),
                 error=result.get("error"),
@@ -568,6 +574,13 @@ class SkyDiveStream:
         status = result.get("status", "continue")
         msg = result.get("message", "")
         actions = result.get("actions") or []
+        rejected = result.get("rejected") or []
+        for item in rejected:
+            if isinstance(item, dict) and isinstance(item.get("action"), dict):
+                bad_act = item["action"]
+                bad_err = str(item.get("error") or "动作格式或对象无效")
+                self.on_trace("流控校验拒绝", f"{bad_act.get('op', '?')} · {bad_err}")
+                self.recent.append({"action": bad_act, "ok": False, "detail": bad_err})
         ms = result.get("ms")
         first_ms = result.get("first_action_ms")
         model = result.get("model") or ctx.get("model", "")
@@ -577,6 +590,12 @@ class SkyDiveStream:
             self.on_track(f"{model} · {ms}ms", True)
         if msg:
             self.on_trace("流控反馈", f"{model} ({ms} ms) · {msg}")
+
+        if rejected and not actions:
+            # Never declare done or silently idle out on the first rejected turn; wake immediately with `recent` error feedback!
+            if status == "done":
+                status = "continue"
+            self._wake_immediate = True
 
         if status == "done":
             # M16.4: Defer completion until in-flight/queued physical motion settles & check error!

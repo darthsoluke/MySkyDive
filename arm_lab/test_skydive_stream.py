@@ -129,6 +129,45 @@ class SkyDiveStreamTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertIn("抽屉", reason)
 
+    def test_3_rejected_stream_lines_feed_error_into_recent_and_prevent_false_done(self):
+        with SimulationBackend() as b:
+            ctrl, planner, traces, _ = self._make_controller(b)
+            ctrl.submit("拿起来转两圈")
+            payload = planner.submit.call_args.args[0]
+            self.assertIn("arm_workspace", payload["state"])
+            self.assertIn("palm_hold", payload["state"])
+
+            ctx = {
+                "op": "stream_step",
+                "session_id": ctrl.session_id,
+                "epoch": ctrl.epoch,
+                "model": "deepseek-flash",
+            }
+            # Suppose model emitted an invalid line + premature done with 0 valid actions:
+            ctrl.on_turn_done(
+                ctx,
+                {
+                    "type": "result",
+                    "status": "done",
+                    "message": "正在抓取",
+                    "actions": [],
+                    "rejected": [
+                        {
+                            "action": {"op": "pick", "object": "unknown_jar"},
+                            "error": "计划中包含未知场景对象",
+                        }
+                    ],
+                    "ms": 510,
+                },
+            )
+            # Must NOT stop on false done; must record rejection in `recent` and wake immediately!
+            self.assertTrue(ctrl.active)
+            self.assertTrue(ctrl._wake_immediate)
+            self.assertEqual(len(ctrl.recent), 1)
+            self.assertFalse(ctrl.recent[-1]["ok"])
+            self.assertIn("未知场景对象", ctrl.recent[-1]["detail"])
+            self.assertTrue(any(tag == "流控校验拒绝" for tag, _ in traces))
+
 
 if __name__ == "__main__":
     unittest.main()

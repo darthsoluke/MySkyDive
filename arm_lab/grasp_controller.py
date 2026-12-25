@@ -138,20 +138,15 @@ class GraspController:
             raise ValueError("SIM_VISION: 需要先通过第一视角视觉定位目标")
         else:
             xy = c.position(key)[:2]
-        goal = np.array([*xy, z])
-        # Reflect about the midpoint of the two shoulder bases.
-        if side == "left":
-            goal[0] = (c.m.body("r1").pos[0] + c.m.body("aux_r1").pos[0]) * 1000 - goal[0]
+        goal = np.array([*xy, z], dtype=float)
         top = goal.copy()
         top[2] = clear
 
         def solve(point):
             try:
-                q = _nearest(joint_angles(point), c.d.ctrl[arm.ctrl])
+                return c.wbc.solve(c, side, np.array([*point, 0.0, 0.0, 0.0], dtype=float))
             except ValueError as exc:
                 raise ValueError("抓取点超出工作范围") from exc
-            c.guard.joints(q)
-            return q
 
         q0 = c.d.ctrl[arm.ctrl]
         q1 = solve(top)

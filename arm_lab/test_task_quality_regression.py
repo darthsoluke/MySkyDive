@@ -250,11 +250,143 @@ class TaskQualityRegressionTests(unittest.TestCase):
                 {"op": "bimanual_move", "direction": [0, 0, 1], "distance_mm": 60},
                 {"op": "locomote", "forward": 200},
                 {"op": "manipulate", "object": "bottle"},
+                {"op": "transfer", "object": "jar", "target": "left_palm"},
+                {"op": "transfer", "object": "bottle", "target": "right_palm"},
                 {"op": "future_unknown_op"},
             ],
             held=None,
         )
-        self.assertGreaterEqual(len(flow.steps), 6)
+        self.assertIn("放入左手掌", flow.steps)
+        self.assertIn("放入右手掌", flow.steps)
+        self.assertGreaterEqual(len(flow.steps), 8)
+
+    def test_7_pick_and_place_into_left_palm_all_three_items(self):
+        """Real-MuJoCo-gravity test: pick cube, jar, and bottle and place each stably into the open upturned left palm."""
+        for key in ("cube", "jar", "bottle"):
+            with self.subTest(object=key):
+                c = WetCell()
+                try:
+                    err = _run(
+                        c,
+                        [{"op": "transfer", "object": key, "target": "left_palm"}],
+                        max_ticks=25000,
+                    )
+                    self.assertIsNone(err, f"{key} -> left_palm failed: {c.error}")
+                    self.assertIsNone(c.held)
+                    st = c.state()
+                    palm = st.get("palm_hold")
+                    self.assertIsNotNone(palm, f"{key} not detected on upturned left palm")
+                    self.assertEqual(palm["arm"], "left")
+                    self.assertEqual(palm["object"], key)
+                    wt = float(c.m.body_mass[c.bodies[key].id] * 9.81)
+                    self.assertGreaterEqual(palm["support_n"], 0.45 * wt)
+                    self.assertGreater(c.position(key)[2], 180.0)
+                    # Hold another 1.0 s (500 ticks) of free gravity to prove zero roll-off!
+                    c.advance(500)
+                    self.assertGreater(c.position(key)[2], 180.0)
+                    self.assertIsNotNone(c.palm_hold_state())
+                finally:
+                    c.close()
+
+    def test_8_symmetric_right_palm_and_auto_handoff_palm_placement(self):
+        """Real-MuJoCo-gravity test: place bottle and already-right-held cube into the open upturned right palm."""
+        # Case A: direct left-pick -> right_palm
+        c1 = WetCell()
+        try:
+            self.assertIsNone(
+                _run(c1, [{"op": "transfer", "object": "bottle", "target": "right_palm"}], max_ticks=25000),
+                c1.error,
+            )
+            palm1 = c1.state().get("palm_hold")
+            self.assertIsNotNone(palm1)
+            self.assertEqual(palm1["arm"], "right")
+            self.assertEqual(palm1["object"], "bottle")
+            self.assertGreater(c1.position("bottle")[2], 180.0)
+        finally:
+            c1.close()
+
+        # Case B: right hand already holds jar -> asked to place into right_palm -> auto-handoffs to left -> places into right_palm!
+        c2 = WetCell()
+        try:
+            self.assertIsNone(_run(c2, [{"op": "pick", "object": "jar", "arm": "right"}]), c2.error)
+            self.assertEqual((c2.held, c2.gripper.side), ("jar", "right"))
+            self.assertIsNone(
+                _run(c2, [{"op": "place", "object": "jar", "target": "right_palm"}], max_ticks=35000),
+                c2.error,
+            )
+            palm2 = c2.state().get("palm_hold")
+            self.assertIsNotNone(palm2)
+            self.assertEqual(palm2["arm"], "right")
+            self.assertEqual(palm2["object"], "jar")
+            self.assertGreater(c2.position("jar")[2], 180.0)
+        finally:
+            c2.close()
+
+    def test_9_freeform_steer_bimanual_palm_cup_approach_and_release(self):
+        """Verifies raw SkyDive steer() reach(allow_contact=True) + palm_cup can bring held jar onto upturned left palm without collision blocks."""
+        from intent_arbiter import ActionEnvelope
+
+        c = WetCell()
+        try:
+            self.assertIsNone(_run(c, [{"op": "pick", "object": "jar", "arm": "right"}]), c.error)
+
+            def steer(act):
+                grp = c.skills.group(act)
+                rev = c.skills.arbiter.revision(grp)
+                return c.steer(
+                    ActionEnvelope.create(
+                        act,
+                        c.session_id,
+                        c.epoch,
+                        c.action_id,
+                        rev,
+                        c.seq,
+                    )
+                )
+
+            # Stage right arm up & turn left hand into upturned palm_cup bowl via steer()!
+            r1 = steer({"op": "reach", "arm": "right", "x": 140.0, "y": -85.0, "z": 295.0})
+            self.assertTrue(r1.accepted, r1.reason)
+            c.advance(450)
+            r2 = steer({"op": "hand_posture", "arm": "left", "posture": "palm_cup", "duration": 0.35})
+            self.assertTrue(r2.accepted, r2.reason)
+            r3 = steer(
+                {
+                    "op": "reach",
+                    "arm": "left",
+                    "x": 245.0,
+                    "y": -115.0,
+                    "z": 285.0,
+                    "pitch": 121.0,
+                    "yaw": 45.0,
+                    "allow_contact": True,
+                }
+            )
+            self.assertTrue(r3.accepted, r3.reason)
+            c.advance(950)
+            self.assertIsNone(c.error)
+
+            # Compute live left palm pad and steer right arm holding jar directly onto left palm with allow_contact=True!
+            mc = c.d.geom_xpos[c.m.geom("left_hand_C_MC").id]
+            pp = np.mean([c.d.body(f"left_{f}_PP").xpos for f in ("index", "middle", "ring")], axis=0)
+            pad = (0.28 * mc + 0.72 * pp) * 1000.0
+            offset = c.wbc.pose(c, "right")[:3] - c.position("jar")
+            r4 = steer(
+                {
+                    "op": "reach",
+                    "arm": "right",
+                    "x": float(pad[0] + offset[0]),
+                    "y": float(pad[1] + offset[1]),
+                    "z": float(pad[2] + 68.0 + offset[2]),
+                    "allow_contact": True,
+                    "limit_n": 24.0,
+                }
+            )
+            self.assertTrue(r4.accepted, f"CollisionGuard blocked palm approach: {r4.reason}")
+            c.advance(950)
+            self.assertIsNone(c.error, f"Runtime collision fault during palm contact: {c.error}")
+        finally:
+            c.close()
 
 
 if __name__ == "__main__":

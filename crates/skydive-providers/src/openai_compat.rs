@@ -578,7 +578,7 @@ fn chat_request(
 
 fn responses_reasoning_effort(model: &str, effort: ReasoningEffort) -> &'static str {
     let lower = model.to_ascii_lowercase();
-    let supports_none = lower.starts_with("gpt-6")
+    let supports_none = lower == "gpt-6.1-terra"
         || lower.starts_with("gpt-5.1")
         || lower.starts_with("gpt-5.2")
         || lower.starts_with("gpt-5.3")
@@ -1413,5 +1413,33 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn responses_effort_maps_terra_to_none_and_astra_sol_to_low() {
+        assert_eq!(
+            responses_reasoning_effort("gpt-6.1-terra", ReasoningEffort::None),
+            "none"
+        );
+        assert_eq!(
+            responses_reasoning_effort("gpt-5.4", ReasoningEffort::None),
+            "none"
+        );
+        for model in [
+            "gpt-6.3-astra",
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-sol",
+            "gpt-6-astra",
+            "gpt-6-luna",
+            "gpt-5.6-terra",
+            "gpt-5.6-sol",
+        ] {
+            assert_eq!(
+                responses_reasoning_effort(model, ReasoningEffort::None),
+                "low",
+                "{model} rejects effort=none with HTTP 400 and requires low"
+            );
+        }
     }
 }

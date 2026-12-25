@@ -166,11 +166,19 @@ class ReleaseGuard:
     def before_open(self, c):
         if c.handoff is not None:
             raise ValueError("交接中只允许通过承重确认卸载")
-        if c.held and c.held not in c.bodies:
-            raise ValueError("请先用 place 或 insert 确认承托再释放")
         if not c.held:
             return
-        if self.required or np.all(abs(c.position(c.held)[:2] - c.tray.xy) <= HALF):
+        opp = "left" if c.gripper.side == "right" else "right"
+        _, palm_fz = c.collision.hand_support_force(c, opp, c.held)
+        if palm_fz >= 0.35:
+            # Peer hand palm is actively supporting the object -> allow gentle open!
+            return
+        if c.held not in c.bodies:
+            raise ValueError("请先用 place 或 insert 确认承托再释放")
+        if self.required or (
+            c.position(c.held)[2] < 90.0
+            and np.all(abs(c.position(c.held)[:2] - c.tray.xy) <= HALF)
+        ):
             self.required = True
             try:
                 self.check_support(c)
@@ -238,7 +246,7 @@ class ActionConstraints:
             raise ValueError("缺少物体")
         if op == "transfer" and not step.get("target"):
             raise ValueError("缺少放置目标")
-        if op == "place":
+        if op == "place" and not step.get("target"):
             vector([step.get("x"), step.get("y"), step.get("z", 0)], 3)
         if op == "interact" and not step.get("action"):
             raise ValueError("缺少操作")
@@ -369,7 +377,11 @@ class ActionConstraints:
             raise ValueError("未知物体")
         if step.get("object") == TRAY and op not in ("external_target", "navigate"):
             raise ValueError("托盘只能受限拖动")
-        if step.get("target") and step["target"] not in c.world.objects:
+        if (
+            step.get("target")
+            and step["target"] not in c.world.objects
+            and step["target"] not in ("left_palm", "right_palm")
+        ):
             raise ValueError("未知目标")
         if op == "hand" and not step.get("arm"):
             raise ValueError("未指定手")
@@ -506,7 +518,54 @@ class ActionConstraints:
             raise ValueError("末端目标无效")
         q = c.wbc.solve(c, side, target)
         self.joints(q)
-        c.collision.check(c, side, q, allow_distal=allow_contact)
+        try:
+            c.collision.check(c, side, q, allow_distal=allow_contact)
+        except ValueError as exc:
+            if "扫掠净空" not in str(exc):
+                raise
+            # Large wrist reorientations (e.g., palm supination) follow a 6D Cartesian line
+            # in front of the torso under WBC, whereas a naive joint-space chord can cut inward.
+            # Certify the actual 6D Cartesian path before rejecting.
+            import mujoco as mj
+            from collision_guard import MIN_DISTANCE
+
+            start = c.wbc.pose(c, side)
+            lin = float(np.linalg.norm(target[:3] - start[:3]))
+            ang = float(np.max(np.abs(target[3:] - start[3:])))
+            samples = max(6, int(np.ceil(max(lin / 22.0, ang / 10.0))))
+            d = c.collision.probe
+            ids = c.jmap.side(side).arm.qpos
+            wrist = c.jmap.side(side).wrist_body
+            for u in np.linspace(0.0, 1.0, samples + 1)[1:]:
+                p_u = start + (target - start) * u
+                q_u = c.wbc.solve(c, side, p_u)
+                self.joints(q_u)
+                d.qpos[:] = c.d.qpos
+                d.mocap_pos[:] = c.d.mocap_pos
+                d.mocap_quat[:] = c.d.mocap_quat
+                d.qpos[ids] = q_u
+                mj.mj_kinematics(c.m, d)
+                rot = d.xmat.reshape(-1, 3, 3)[c.m.geom_bodyid]
+                d.geom_xpos[:] = d.xpos[c.m.geom_bodyid] + np.einsum(
+                    "ijk,ik->ij", rot, c.m.geom_pos
+                )
+                d.geom_xmat[:] = (rot @ c.collision.orientation).reshape(-1, 9)
+                if c.collision._groups == (c.held, side):
+                    R = d.xmat[wrist].reshape(3, 3) @ c.d.xmat[wrist].reshape(3, 3).T
+                    d.geom_xpos[c.collision.cargo] = (
+                        c.d.geom_xpos[c.collision.cargo] - c.d.xpos[wrist]
+                    ) @ R.T + d.xpos[wrist]
+                    d.geom_xmat[c.collision.cargo] = (
+                        R @ c.d.geom_xmat[c.collision.cargo].reshape(-1, 3, 3)
+                    ).reshape(-1, 9)
+                if (
+                    next(
+                        c.collision._near(d, side, MIN_DISTANCE, allow_distal=allow_contact),
+                        None,
+                    )
+                    is not None
+                ):
+                    raise exc
 
     def sweep_joints(self, start, end, side):
         # FK queries on an isolated scratch state, never on the simulated robot.

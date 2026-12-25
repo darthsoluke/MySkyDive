@@ -224,6 +224,7 @@ pub fn valid_duplex_tool(name: &str, args: &Value) -> bool {
                                 | "hook"
                                 | "poke"
                                 | "palm_push"
+                                | "palm_cup"
                                 | "power_wrap"
                                 | "tripod"
                         )
@@ -393,10 +394,10 @@ impl Capabilities {
                 "Units: mm in table coordinates, degrees, seconds, Newtons, speed_scale 0.1..1. ",
                 "gaze moves the robot head only. track follows tracking_tray. request_release asks the local support guard. ",
                 "Direct fast tools you own: ",
-                "1) manipulate(op=pick|place|transfer|return|weigh|optical|throw|drop|inspect|fold|unfold, object, target?, arm?, strategy?, x?, y?, z?) executes bench and free-body tasks immediately (pick/transfer/weigh/optical/return/throw/drop/fold/inspect) using exact IDs from bench_objects or visible_objects (e.g. bottle, jar, cube, station_a, station_b, station_c, shirt, marker, dry_bench_4_top). ",
+                "1) manipulate(op=pick|place|transfer|return|weigh|optical|throw|drop|inspect|fold|unfold, object, target?, arm?, strategy?, x?, y?, z?) executes bench and free-body tasks immediately (pick/transfer/weigh/optical/return/throw/drop/fold/inspect) using exact IDs from bench_objects or visible_objects (e.g. bottle, jar, cube, station_a, station_b, station_c, left_palm, right_palm, shirt, marker, dry_bench_4_top). To place an object into the other hand's open upturned palm, call manipulate(op=transfer, object=..., target=left_palm|right_palm). ",
                 "2) dual_reach(left_x,left_y,left_z,right_x,right_y,right_z, ..., allow_contact?, limit_n?) moves both arms simultaneously in one call. ",
                 "3) reach / move(arm=left|right, x, y, z, roll?, pitch?, yaw?, duration?, allow_contact?, limit_n?) moves one arm; for in-place wrist rotation while holding an object, keep current tcp_mm x/y/z and pass continuous yaw (e.g. yaw=720 for two turns) instead of changing hand finger mode. ",
-                "4) grip(arm=left|right, gap or posture=open|relaxed|pinch|hook|poke|palm_push|power_wrap|tripod, strength?, duration?) controls either 22-DoF hand directly. ",
+                "4) grip(arm=left|right, gap or posture=open|relaxed|pinch|hook|poke|palm_push|palm_cup|power_wrap|tripod, strength?, duration?) controls either 22-DoF hand directly. ",
                 "5) bimanual_move(direction or left_direction/right_direction, distance_mm, squeeze_n?) runs synchronized two-handed carry or stabilize-and-pull. ",
                 "6) locomote(object or forward/right/turn or x/y/yaw/lift/waist) moves G1 anywhere in the room. ",
                 "7) handoff(object, from, to) transfers a held bottle, jar or cube between left and right hands (never fake handoff with open/drop). ",
@@ -590,7 +591,7 @@ impl Capabilities {
         }
         if name == "grip" {
             props["arm"] = json!({"type":"string","enum":["left","right"]});
-            props["posture"] = json!({"type":"string","enum":["open","relaxed","pinch","hook","poke","palm_push","power_wrap","tripod"]});
+            props["posture"] = json!({"type":"string","enum":["open","relaxed","pinch","hook","poke","palm_push","palm_cup","power_wrap","tripod"]});
         }
         if name == "dual_reach" {
             required.extend(["left_x", "left_y", "left_z", "right_x", "right_y", "right_z"]);

@@ -371,9 +371,29 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             data.update(self.handoff.state())
         return data
 
+    def palm_hold_state(self):
+        for side in ("left", "right"):
+            mc = self.m.body(f"{side}_hand_C_MC").id
+            if self.d.xmat[mc, 6] <= 0.55:
+                continue
+            for key, entity in self.physical.entities.items():
+                if key == self.held or entity.kind != "free":
+                    continue
+                pts, fz = self.collision.hand_support_force(self, side, key)
+                if pts > 0 and fz >= 0.35:
+                    return {
+                        "arm": side,
+                        "object": key,
+                        "contacts": pts,
+                        "support_n": round(fz, 2),
+                        "position_mm": self.position(key).round(1).tolist(),
+                    }
+        return None
+
     def state(self, *, grasp=None):
         return {
             "handoff": self.handoff_state(grasp),
+            "palm_hold": self.palm_hold_state(),
             "grasp_revision": self.gripper.revision,
             "mechanisms": self.mechanisms.observe(self),
             "drawer_inspected": self.inspected_drawer is not None,
@@ -481,6 +501,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             self.phase = State.COMPLETED
             self._plan = None
             self.busy = False
+            palm = self.palm_hold_state()
             self.status = (
                 "已夹持" + self.scene.objects[self.world.carried]["name"]
                 if self.world.carried
@@ -488,6 +509,8 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
                 if self.shirt.attached
                 else f"已夹持{self.physical.entities[self.held].name}"
                 if self.held
+                else f"{'左手掌' if palm['arm'] == 'left' else '右手掌'}已托住{self.physical.entities[palm['object']].name}"
+                if palm
                 else "已完成"
             )
             self.apply_staged()
@@ -595,6 +618,16 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
                 if self.received is not self.handoff:
                     raise ValueError("交接未完成，保持当前夹持")
                 self.handoff = None
+                continue
+            if op in ("transfer", "place") and step.get("target") in (
+                "left_palm",
+                "right_palm",
+                "g1_left",
+                "g1_right",
+            ):
+                from bimanual import place_in_palm
+
+                yield from place_in_palm(self, key, step["target"])
                 continue
             if self.received and (
                 op in ("place", "transfer", "return")
@@ -761,6 +794,10 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
                     yield {"op": "wait", "seconds": 0.48}
 
     def _pick(self, key):
+        side = self.action.get("arm", "right") if self.action else "right"
+        yield from self._pick_for_arm(key, side)
+
+    def _pick_for_arm(self, key, side):
         item = ITEMS[key]
         if self.held == key:
             return
@@ -770,11 +807,15 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             raise ValueError("SIM_VISION: 禁止读取真值坐标，请提供视觉估计位姿")
         if not vision_only and self.bodies[key].xmat[8] < 0.995:
             raise ValueError(f"{item.name}倾倒，无法垂直夹取")
-        side = self.action.get("arm", "right")
         self.status = f"夹取{item.name}"
         self.collision.allow(self, side, key)
         self.active = self.gripper.pick(
-            key, side, self.action.get("strategy"), item.grasp + 6, CLEAR, perceived_mm=perceived
+            key,
+            side,
+            self.action.get("strategy") if self.action else None,
+            item.grasp + 6,
+            CLEAR,
+            perceived_mm=perceived,
         )
         try:
             yield None

@@ -251,6 +251,8 @@ def validate(c, a):
 
 
 def handles(c, a):
+    if a.get("target") in ("left_palm", "right_palm", "g1_left", "g1_right"):
+        return False
     return (
         a.get("op") in OPS
         or a.get("op") in ("bimanual_move", "dual_reach")

@@ -56,9 +56,11 @@ class CollisionGuard:
         self.tips = {}
         self.hand_geoms = {}
         self._hand_ids = {}
+        self._distal_ids = {}
         self.bounds = {}
         self.allowed = {}
         self._distal_leases = {}
+        self._overload_ticks = {}
         roots = m.body_rootid[self.body]
         for side, pre in zip(self.names, ("", "aux_")):
             group = c.jmap.side(side)
@@ -67,6 +69,10 @@ class CollisionGuard:
             self.tips[side] = np.isin(self.body, self.body[group.tips])
             self.hand_geoms[side] = np.isin(self.body, group.bodies)
             self._hand_ids[side] = np.flatnonzero(self.hand_geoms[side])
+            wrist_id = m.body(pre + "r7").id
+            self._distal_ids[side] = np.r_[
+                self._hand_ids[side], np.flatnonzero(self.body == wrist_id)
+            ]
             # Upper bound of each geometry's radius about each arm joint
             # for all postures. Follow the link chain, including the fingers.
             reach = np.zeros((m.ngeom, 7))
@@ -120,6 +126,7 @@ class CollisionGuard:
         ):
             raise ValueError("未知手臂或接触目标")
         self._distal_leases.pop(side, None)
+        self._overload_ticks.pop(side, None)
         if key is None:
             self.allowed.pop(side, None)
         else:
@@ -130,8 +137,31 @@ class CollisionGuard:
         self._certified = False
         self._sweep_key = None
 
-    def allow_distal(self, c, side, limit_n=20.0, expires_tick=None):
-        """Authorize distal hand geoms (fingers + palm) to contact any non-robot scene geom."""
+    def hand_support_force(self, c, side, key):
+        """Measure true vertical contact force (N) and contact count between `side` distal hand (wrist heel + palm + fingers) and `key`."""
+        if side not in self.names or key not in self.items:
+            return 0, 0.0
+        hand_set = set(int(g) for g in self._distal_ids[side])
+        obj_set = set(int(g) for g in self.items[key])
+        wrench = np.zeros(6)
+        fz = 0.0
+        pts = 0
+        for ix in range(c.d.ncon):
+            a, b = int(c.d.contact.geom[ix, 0]), int(c.d.contact.geom[ix, 1])
+            if (a in hand_set and b in obj_set) or (b in hand_set and a in obj_set):
+                mj.mj_contactForce(self.m, c.d, ix, wrench)
+                f_world = wrench[:3] @ c.d.contact.frame[ix].reshape(3, 3)
+                sign = 1.0 if b in obj_set else -1.0
+                fz += sign * f_world[2]
+                pts += 1
+        return pts, float(fz)
+
+    def _peer_upturned(self, d, opp):
+        mc = self.m.body(f"{opp}_hand_C_MC").id
+        return bool(d.xmat[mc, 6] > 0.55)
+
+    def allow_distal(self, c, side, limit_n=20.0, expires_tick=None, *, peer_hand=False):
+        """Authorize distal hand geoms (and held cargo) to contact scene geoms and upturned/cooperative peer hand."""
         if side not in self.names:
             raise ValueError("未知手臂")
         limit = float(limit_n)
@@ -140,8 +170,24 @@ class CollisionGuard:
         expiry = int(c.seq) + 10000 if expires_tick is None else int(expires_tick)
         if not c.seq < expiry:
             raise ValueError("接触许可已过期")
-        robot = tuple(int(g) for g in self._hand_ids[side])
-        target = tuple(int(g) for g in self.scene)
+        opp = "left" if side == "right" else "right"
+        robot_ids = self._hand_ids[side]
+        if c.held and c.gripper.side == side and c.held in self.items:
+            robot_ids = np.r_[robot_ids, self.items[c.held]]
+        peer_ok = bool(
+            peer_hand
+            or (c.held and c.gripper.side == side)
+            or self._peer_upturned(c.d, opp)
+            or opp in self._distal_leases
+        )
+        target_ids = self.scene
+        if peer_ok:
+            extra = self._distal_ids[opp]
+            if c.held and c.gripper.side == opp and c.held in self.items:
+                extra = np.r_[extra, self.items[c.held]]
+            target_ids = np.r_[target_ids, extra]
+        robot = tuple(int(g) for g in robot_ids)
+        target = tuple(int(g) for g in target_ids)
         robot_names = tuple(self.m.geom(g).name or f"geom_{g}" for g in robot)
         permission = ContactPermission(
             side,
@@ -153,6 +199,7 @@ class CollisionGuard:
             expiry,
         )
         self._distal_leases[side] = (limit, expiry)
+        self._overload_ticks[side] = 0
         self.allowed[side] = CollisionGeometry(robot, target, permission)
         self._groups = None
         self._certified = False
@@ -181,10 +228,49 @@ class CollisionGuard:
         if target not in self.items[permission.target] or not self.tips[side][list(robot)].all():
             raise ValueError("接触部件与手臂或目标不匹配")
         self._distal_leases.pop(side, None)
+        self._overload_ticks.pop(side, None)
         self.allowed[side] = CollisionGeometry(robot, (target,), permission)
         self._groups = None
         self._certified = False
         self._sweep_key = None
+
+    def external_contact_force(self, c, side, *, split=False):
+        """Net external contact force (N) on `side`'s leased distal region (excluding internal grip on own held cargo)."""
+        extra_n = 0.0
+        scene_physics = getattr(c, "scene_physics", None)
+        if scene_physics is not None:
+            force_by_arm = getattr(scene_physics, "force_by_arm", None)
+            if force_by_arm is not None and side in force_by_arm:
+                extra = force_by_arm[side]
+                if extra is not None:
+                    extra_n = float(np.linalg.norm(np.asarray(extra, dtype=float)))
+        region = self.allowed.get(side)
+        robot_set = set(int(g) for g in self._distal_ids[side])
+        if region is not None:
+            robot_set.update(region.robot)
+        own_set = set(int(g) for g in self.gids[side])
+        if c.held and c.gripper.side == side and c.held in self.items:
+            own_set.update(int(g) for g in self.items[c.held])
+        ext_n = 0.0
+        has_ext = extra_n > 0.05
+        if c.d.ncon:
+            wrench = np.zeros(6)
+            f_sum = np.zeros(3)
+            for ix in range(c.d.ncon):
+                ga = int(c.d.contact.geom[ix, 0])
+                gb = int(c.d.contact.geom[ix, 1])
+                if ga in robot_set and gb not in own_set:
+                    has_ext = True
+                    mj.mj_contactForce(self.m, c.d, ix, wrench)
+                    f_sum -= wrench[:3] @ c.d.contact.frame[ix].reshape(3, 3)
+                elif gb in robot_set and ga not in own_set:
+                    has_ext = True
+                    mj.mj_contactForce(self.m, c.d, ix, wrench)
+                    f_sum += wrench[:3] @ c.d.contact.frame[ix].reshape(3, 3)
+            ext_n = float(np.linalg.norm(f_sum))
+        if split:
+            return (ext_n if has_ext else 0.0), extra_n
+        return max(ext_n, extra_n) if has_ext else 0.0
 
     def validate_contacts(self, c):
         for side, region in tuple(self.allowed.items()):
@@ -194,19 +280,18 @@ class CollisionGuard:
                 if c.seq >= expires_tick:
                     self.allow(c, side, None)
                     continue
-                load = float(np.linalg.norm(c.touch[side].wrench[:3]))
-                scene_physics = getattr(c, "scene_physics", None)
-                if scene_physics is not None:
-                    force_by_arm = getattr(scene_physics, "force_by_arm", None)
-                    if force_by_arm is not None and side in force_by_arm:
-                        extra = force_by_arm[side]
-                        if extra is not None:
-                            # ScenePhysicsPool injects Newton's 3rd-law reaction via d.xfrc_applied,
-                            # which MuJoCo's wrist FT sensor already observes; take max to avoid double-counting.
-                            load = max(load, float(np.linalg.norm(np.asarray(extra, dtype=float))))
-                if load > limit_n * 1.5:
+                ext_n, extra_n = self.external_contact_force(c, side, split=True)
+                if extra_n > limit_n * 1.5:
                     self.allow(c, side, None)
                     raise ValueError("Blocked · 自由接触超力")
+                if ext_n > limit_n * 1.5:
+                    cnt = self._overload_ticks.get(side, 0) + 1
+                    self._overload_ticks[side] = cnt
+                    if cnt >= 5:
+                        self.allow(c, side, None)
+                        raise ValueError("Blocked · 自由接触超力")
+                else:
+                    self._overload_ticks[side] = 0
                 continue
             p = region.permission
             if p is None:
@@ -331,6 +416,10 @@ class CollisionGuard:
             if region:
                 mask = ~(np.isin(a, region.robot) & np.isin(b, region.target))
                 a, b = a[mask], b[mask]
+            opp_region = self.allowed.get(opp)
+            if opp_region:
+                mask = ~(np.isin(b, opp_region.robot) & np.isin(a, opp_region.target))
+                a, b = a[mask], b[mask]
             self.pairs[side] = (a, b)
         a, b = self.pairs[R]
         i, j = self.pairs[L]
@@ -415,7 +504,28 @@ class CollisionGuard:
         self._boxes(d)
         a, b = self.pairs[side]
         if allow_distal and side is not None and side not in self._distal_leases:
-            mask = ~(np.isin(a, self._hand_ids[side]) & np.isin(b, self.scene))
+            opp = "left" if side == "right" else "right"
+            held, owner = self._groups or (None, None)
+            robot_allow = (
+                np.r_[self._hand_ids[side], self.cargo]
+                if held and owner == side
+                else self._hand_ids[side]
+            )
+            peer_ok = bool(
+                (held and owner == side)
+                or self._peer_upturned(d, opp)
+                or opp in self._distal_leases
+            )
+            target_allow = (
+                np.r_[
+                    self.scene,
+                    self._distal_ids[opp],
+                    self.cargo if held and owner == opp else np.empty(0, int),
+                ]
+                if peer_ok
+                else self.scene
+            )
+            mask = ~(np.isin(a, robot_allow) & np.isin(b, target_allow))
             a, b = a[mask], b[mask]
         pad = (
             self.window
@@ -542,6 +652,14 @@ class CollisionGuard:
         self._pairs(c)
         self._boxes(c.d)
         a, b = self.cross
+        for side in ("right", "left"):
+            region = self.allowed.get(side)
+            if region:
+                if side == "right":
+                    keep = ~(np.isin(a, region.robot) & np.isin(b, region.target))
+                else:
+                    keep = ~(np.isin(b, region.robot) & np.isin(a, region.target))
+                a, b = a[keep], b[keep]
         for i in self._candidates(a, b, 0.004):
             if self._distance(c.d, a[i], b[i], 0.004) < 0.004:
                 raise ValueError("双臂净空不足")
