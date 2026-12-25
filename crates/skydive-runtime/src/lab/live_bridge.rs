@@ -6,7 +6,7 @@ use super::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use skydive_media::{keyword_stop::is_stop, live_audio::LiveAudio};
-use skydive_providers::live::Session;
+use skydive_providers::live::{Capabilities, Session};
 use std::io::{BufRead, Write};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{interval, timeout, Duration, Instant, MissedTickBehavior};
@@ -29,6 +29,7 @@ fn error() -> Value {
 }
 
 struct Wire {
+    caps: Capabilities,
     commands: mpsc::Receiver<Value>,
     audio: tokio::sync::broadcast::Receiver<Value>,
     frame: watch::Receiver<Value>,
@@ -39,7 +40,7 @@ async fn socket(model: String, key: String, mut wire: Wire) {
     loop {
         let connect = timeout(
             Duration::from_secs(12),
-            Session::connect(&model, &key, resume.as_deref()),
+            Session::connect_with(&model, &key, resume.as_deref(), wire.caps),
         )
         .await;
         let Ok(Ok(mut session)) = connect else {
@@ -51,7 +52,7 @@ async fn socket(model: String, key: String, mut wire: Wire) {
         };
         if wire
             .incoming
-            .send(json!({"type":"connected"}))
+            .send(json!({"type":"connected","tools":wire.caps.names(),"capabilities":if wire.caps.bimanual{vec!["bimanual"]}else{vec![]}}))
             .await
             .is_err()
         {
@@ -109,6 +110,7 @@ async fn socket(model: String, key: String, mut wire: Wire) {
 }
 
 struct Bridge {
+    caps: Capabilities,
     state: Value,
     connected: bool,
     advertised: bool,
@@ -149,10 +151,12 @@ impl Bridge {
         let (audio, a) = tokio::sync::broadcast::channel(12);
         let (frame, f) = watch::channel(Value::Null);
         let (tx, incoming) = mpsc::channel(64);
+        let caps = capabilities(v);
         let job = tokio::spawn(socket(
             model.into(),
             key,
             Wire {
+                caps,
                 commands: rx,
                 audio: a,
                 frame: f,
@@ -163,7 +167,8 @@ impl Bridge {
             state: stamp(v),
             connected: false,
             advertised: false,
-            registry: Registry::default(),
+            caps,
+            registry: Registry::new(caps),
             device,
             pipe: v["audio_mode"] == "pipe",
             commands,
@@ -225,7 +230,7 @@ impl Bridge {
             }
             "reconnecting" => {
                 self.clear();
-                self.registry = Registry::default();
+                self.registry = Registry::new(self.caps);
                 self.connected = false;
                 self.advertised = false;
                 self.state["generation"] = json!(self.state["generation"].as_u64().unwrap() + 1);
@@ -399,7 +404,10 @@ pub async fn serve() -> anyhow::Result<()> {
             .map(|b| b.state.clone())
             .unwrap_or_else(|| stamp(&v));
         if v["op"] == "live_providers" {
-            emit(json!({"type":"providers","v":1,"models":MODELS}));
+            let caps = capabilities(&v);
+            emit(
+                json!({"type":"providers","v":1,"models":MODELS,"capabilities":if caps.bimanual{vec!["bimanual"]}else{vec![]},"tools":caps.names()}),
+            );
             continue;
         }
         if v["op"] == "live_close"

@@ -1,11 +1,8 @@
-use super::{
-    capabilities::{declarations, POLICY},
-    protocol::Events,
-};
+use super::{protocol::Events, Capabilities};
 use serde_json::{json, Value};
-pub fn setup() -> Value {
+pub fn setup(caps: Capabilities) -> Value {
     let pcm = json!({"type":"audio/pcm","rate":24000});
-    json!({"type":"session.update","session":{"type":"realtime","instructions":POLICY,"output_modalities":["audio"],"tools":declarations(false),"audio":{"input":{"format":pcm,"turn_detection":{"type":"server_vad","interrupt_response":false,"create_response":true}},"output":{"format":pcm}}}})
+    json!({"type":"session.update","session":{"type":"realtime","instructions":caps.policy(),"output_modalities":["audio"],"tools":caps.declarations(false),"audio":{"input":{"format":pcm,"turn_detection":{"type":"server_vad","interrupt_response":false,"create_response":true}},"output":{"format":pcm}}}})
 }
 pub fn encode(e: &mut Events, c: &Value) -> Vec<Value> {
     let mut out = vec![];

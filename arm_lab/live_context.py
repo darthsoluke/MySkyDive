@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from coordinator import HumanIntent
 from intent_arbiter import ActionEnvelope, CommandSource, resources
+from observation import thaw
 
 FIELDS = {
     "observe": set(),
@@ -21,6 +22,15 @@ FIELDS = {
     "cancel_action": set(),
     "amend": {"delta_position_mm", "speed_scale", "reference_frame"},
 }
+POSE = {"arm", "x", "y", "z", "roll", "pitch", "yaw", "duration"}
+BIMANUAL_FIELDS = (
+    FIELDS
+    | {
+        name: FIELDS[name] | {"arm"}
+        for name in ("track", "request_release", "slow", "hold", "cancel_action", "amend")
+    }
+    | {"move": POSE, "reach": POSE, "handoff": {"object", "from", "to"}}
+)
 
 
 class LiveContext:
@@ -34,13 +44,16 @@ class LiveContext:
         self.context_version = 0
         self.key = None
         self.connected = False
+        self.bimanual = False
         self.seen = deque(maxlen=2048)
         self.owned = None
+        self.arm_revisions = {}
 
-    def connect(self, generation):
+    def connect(self, generation, capabilities=()):
         if generation <= self.generation:
             return False
         self.generation = generation
+        self.bimanual = "bimanual" in capabilities
         self.connected = True
         self.key = None
         self.seen.clear()
@@ -49,6 +62,13 @@ class LiveContext:
     def disconnect(self):
         self.connected = False
         self.key = None
+        # An online arm can stay active after the foreground trajectory ends.
+        # Cancel only references still owned by this Live generation.
+        for side, revision in self.arm_revisions.items():
+            f = self.backend.latest()
+            if f.revisions.get(side + "_arm") == revision and side in f.robot["arm_channels"]:
+                self.backend.steer(self.envelope(f, {"op": "cancel", "arm": side}))
+        self.arm_revisions.clear()
         if self.owned:
             f = self.backend.latest()
             if self.owned == (f.epoch, f.execution.action_id) and f.robot["busy"]:
@@ -68,6 +88,9 @@ class LiveContext:
             f.execution.paused,
             f.grasp.object_id,
             f.revisions.get("grasp", 0),
+            f.revisions.get("left_arm", 0),
+            f.revisions.get("right_arm", 0),
+            f.grasp.revision if self.bimanual else f.robot.get("handoff", {}).get("revision", 0),
         )
 
     def header(self):
@@ -94,22 +117,28 @@ class LiveContext:
             ),
         )
 
-    @staticmethod
-    def describe(f):
-        return {
+    def describe(self, f):
+        info = {
             "tcp_mm": f.robot["tcp_mm"],
             "held": f.grasp.object_id,
             "action": (f.execution.active_action or {}).get("op"),
             "state": f.execution.state.value,
             "head_pitch": f.robot["body"]["head_pitch"],
         }
+        if self.bimanual:
+            info.update(
+                left_tcp_mm=f.robot["left_tcp_mm"],
+                handoff=thaw(f.robot["handoff"]),
+                grasp_revision=f.grasp.revision,
+            )
+        return info
 
     @staticmethod
     def envelope(f, action):
         op = action["op"]
         locks = (
             resources(f.execution.active_action or {"op": "wait"})
-            if op in ("slow", "hold", "cancel", "amend")
+            if "arm" not in action and op in ("slow", "hold", "cancel", "amend")
             else resources(action)
         )
         from skill_runtime import SkillRuntime
@@ -123,6 +152,7 @@ class LiveContext:
             f.seq,
             source=CommandSource.SKILL,
             locks=locks,
+            grasp_revision=f.grasp.revision,
         )
 
     def dispatch(self, msg, observation=None):
@@ -142,8 +172,16 @@ class LiveContext:
         if self.signature(f) != self.key:
             raise ValueError("机器人状态已变化")
         name, args = msg["name"], msg["arguments"]
-        if name not in FIELDS or not isinstance(args, dict) or not args.keys() <= FIELDS[name]:
+        fields = BIMANUAL_FIELDS if self.bimanual else FIELDS
+        if name not in fields or not isinstance(args, dict) or not args.keys() <= fields[name]:
             raise ValueError("工具参数无效")
+        if "arm" in args and args["arm"] not in ("left", "right"):
+            raise ValueError("手臂无效")
+        if name == "handoff" and (
+            args.get("object") not in self.backend.bodies
+            or (args.get("from"), args.get("to")) not in (("right", "left"), ("left", "right"))
+        ):
+            raise ValueError("交接需要可抓取物体和不同的源手、接收手")
         if name == "observe":
             info = self.describe(f)
             if (
@@ -184,5 +222,12 @@ class LiveContext:
             epoch = self.coordinator.live_correction()
             self.corrected(epoch)
             now = self.backend.latest()
-            self.owned = (now.epoch, now.execution.action_id)
+            if "arm" in action and name != "request_release":
+                side = action["arm"]
+                if side in now.robot["arm_channels"]:
+                    self.arm_revisions[side] = now.revisions[side + "_arm"]
+                else:
+                    self.arm_revisions.pop(side, None)
+            else:
+                self.owned = (now.epoch, now.execution.action_id)
         return {"accepted": True}

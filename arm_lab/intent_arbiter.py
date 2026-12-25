@@ -46,6 +46,8 @@ def resources(action):
         return (group,)
     op = action["op"]
     arm = action.get("arm", "right")
+    if op == "handoff":
+        return ("left_arm", "right_arm", "left_hand", "right_hand", "torso")
     if op == "gaze":
         return ("head",)
     if op in ("drive", "navigate"):
@@ -88,6 +90,7 @@ class ActionEnvelope:
     expires_ns: int
     action: dict
     constraints: str = "simulation"
+    grasp_revision: int | None = None
 
     @classmethod
     def create(
@@ -102,6 +105,7 @@ class ActionEnvelope:
         source=CommandSource.HUMAN,
         locks=None,
         ttl_ms=200,
+        grasp_revision=None,
     ):
         now = time.monotonic_ns()
         return cls(
@@ -119,6 +123,7 @@ class ActionEnvelope:
             now,
             now + int(ttl_ms * 1e6),
             action.copy(),
+            grasp_revision=grasp_revision,
         )
 
 
@@ -167,6 +172,16 @@ class IntentArbiter:
             return
         for resource in required:
             owner = self.locks.get(resource)
+            if (
+                owner
+                and owner[0] == "motion"
+                and group in ("left_arm", "right_arm")
+                and cmd.action["op"] in ("hold", "cancel", "stop")
+            ):
+                continue
+            if owner and owner[0] == "grasp" and cmd.action["op"] == "handoff":
+                # Transfer this one lease only when all other resources are available.
+                continue
             if owner and owner[0] != group and owner[1] <= cmd.priority:
                 raise ValueError("资源被占用")
         if cmd.priority <= Priority.P1_LOCAL_STOP and cmd.action["op"] != "stop":

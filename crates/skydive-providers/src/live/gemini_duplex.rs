@@ -1,12 +1,9 @@
-use super::{
-    capabilities::{declarations, POLICY},
-    protocol::Events,
-};
+use super::{protocol::Events, Capabilities};
 use serde_json::{json, Value};
 
-pub fn setup() -> Value {
+pub fn setup(caps: Capabilities) -> Value {
     json!({"event_type":"interaction.create","model":"gemini-live-duplex-1","store":false,
- "system_instruction":POLICY,"generation_config":{"thinking_level":"low","audio_config":{"input_stream":"audio/pcm;rate=16000"}},"tools":declarations(false)})
+ "system_instruction":caps.policy(),"generation_config":{"thinking_level":"low","audio_config":{"input_stream":"audio/pcm;rate=16000"}},"tools":caps.declarations(false)})
 }
 pub fn encode(c: &Value) -> Vec<Value> {
     let msg = match c["op"].as_str() {

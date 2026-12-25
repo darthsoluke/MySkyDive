@@ -300,7 +300,12 @@ class ArmChannel(Segment):
             goal = start.copy()
         else:
             goal = np.array(
-                [a[k] for k in "xyz"] + [a.get(k, 0.0) for k in ("roll", "pitch", "yaw")], float
+                [a[k] for k in "xyz"]
+                + [
+                    a.get(k, x if c.received and self.side == c.gripper.side else 0.0)
+                    for k, x in zip(("roll", "pitch", "yaw"), start[3:])
+                ],
+                float,
             )
         # Leave bandwidth for the joint controller and passive load.
         duration = a.get("duration") or max(
@@ -454,7 +459,11 @@ class SkillRuntime:
                 self.base = None
                 self.arbiter.release("motion")
         if not self.channels:
-            if c.busy or self.base:
+            if (
+                (c.busy or self.base)
+                and not c.handoff
+                and not (c.received and c._task in ("transfer", "place", "open", "return"))
+            ):
                 c.collision.protect(c)
             return
         targets = {}
@@ -487,6 +496,7 @@ class SkillRuntime:
             c.seq,
             source=source,
             locks=locks,
+            grasp_revision=c.gripper.revision,
         )
 
     @staticmethod
@@ -511,6 +521,12 @@ class SkillRuntime:
         a = cmd.action
         group = self.group(a)
         c = self.c
+        if (
+            cmd.grasp_revision is not None
+            and cmd.grasp_revision != c.gripper.revision
+            and cmd.source not in (CommandSource.STOP, CommandSource.SAFETY)
+        ):
+            raise ValueError("持物版本已过期")
         method = self.arbiter.acquire if acquire else self.arbiter.check
         return method(cmd, group, c.session_id, c.epoch, c.action_id, c.seq, self.locks(a))
 
@@ -562,6 +578,11 @@ class SkillRuntime:
                 "target_revision"
             ):
                 raise ValueError("目标标识不一致")
+            if c.handoff and op in ("hold", "cancel", "stop"):
+                if op == "stop":
+                    c.stop()
+                    return CommitResult(True)
+                return c.request_halt(HaltRequest(c.epoch + 1))
             if op == "drive":
                 if (
                     c.paused
@@ -587,7 +608,10 @@ class SkillRuntime:
                         raise ValueError("目标版本失效")
                 self.steer_arm(cmd)
                 return CommitResult(True)
-            if cmd.source == CommandSource.SKILL and op in ("track", "reach", "request_release"):
+            if op == "handoff" or (
+                cmd.source == CommandSource.SKILL
+                and op in ("track", "move", "reach", "request_release")
+            ):
                 from execution import ExecutionCommand
 
                 # Freshness was checked by the arbiter on this same tick.

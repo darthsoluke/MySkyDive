@@ -10,6 +10,8 @@ ACCENT = QColor("#ff5dbb")
 DONE = QColor("#76f2ed")
 MUTED = QColor("#8b7996")
 OP = {
+    "handoff": "交接",
+    "reach": "到达",
     "spin": "指间滚转",
     "twist": "转动魔方",
     "hand": "独立控指",
@@ -94,6 +96,8 @@ class Flow(QWidget):
 
                 end = VERBS[step["action"]]
             sections = ["回收箱" if step.get("target") == "bin" else end]
+            if op == "handoff":
+                sections = ["靠近", "共持", "换手", "撤离"]
             if op == "throw" or step.get("target") == "bin":
                 sections = ["挥臂", "释放", "落点"]
             if op == "fold" and (step.get("part") or "all") == "all":
@@ -145,6 +149,14 @@ class Flow(QWidget):
                 phase = min(phase, 3)
         if self.steps[start] == "挥臂":
             phase = {"挥臂释放": 1, "观察落点": 2}.get(cell.status, 0)
+        if self.steps[start] == "靠近" and n == 4:
+            phase = {
+                "DualSupport": 1,
+                "LoadTransfer": 2,
+                "SourceUnload": 2,
+                "SourceRetreat": 3,
+                "ReceiverStable": 3,
+            }.get(cell.frame.grasp.transfer_phase, 0)
         if self.steps[start] == "左袖":
             phase = next(
                 (i for i, part in enumerate(("左袖", "右袖", "下摆")) if part in cell.status), 0

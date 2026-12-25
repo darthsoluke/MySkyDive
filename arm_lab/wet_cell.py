@@ -103,6 +103,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
         mj.mj_step(self.m, self.d, nstep=125)
         self.touch = Tactile(self)
         self.touch.update(self)
+        self.handoff = self.received = None
         self.gripper = GraspController(self)
         self.homes = {key: self.position(key).round(1) for key in ITEMS}
         self.results = []
@@ -264,8 +265,36 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             },
         }
 
+    def handoff_state(self):
+        g = self.grasp()
+        weight = (
+            self.m.body_mass[self.bodies[self.held].id] * np.linalg.norm(self.m.opt.gravity)
+            if self.held in self.bodies
+            else 0.0
+        )
+        data = {
+            "owners": g.owners,
+            "phase": g.transfer_phase,
+            "revision": g.revision,
+            "release_permitted": False,
+        }
+        for arm in ("left", "right"):
+            t = self.touch[arm]
+            data[arm] = {
+                "contacts": int(np.count_nonzero(t.force > 0.05)),
+                "support_ratio": float(t.support / weight)
+                if weight and t.key == self.held
+                else 0.0,
+                "slip_risk": float(t.risk),
+            }
+        if self.handoff is not None:
+            data.update(self.handoff.state())
+        return data
+
     def state(self):
         return {
+            "handoff": self.handoff_state(),
+            "grasp_revision": self.gripper.revision,
             "tcp_mm": self.tcp.round(1).tolist(),
             "arm_channels": self.skills.arm_state(),
             "left_orientation_deg": self.wbc.pose(self, "left")[3:].round(2).tolist(),
@@ -451,6 +480,39 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
             op = self._task = step["op"]
             key = step.get("object")
             self.world.push_targets = []
+            if op == "handoff":
+                from bimanual import HandoffSkill
+
+                if self.handoff is None:
+                    if (
+                        self.held != key
+                        or self.gripper.side != step["from"]
+                        or not self.grasp().stable
+                    ):
+                        raise ValueError("交出手尚未稳定持有指定物体")
+                    self.handoff = HandoffSkill(self, step)
+                yield from self.handoff.run()
+                if self.received is not self.handoff:
+                    raise ValueError("交接未完成，保持当前夹持")
+                self.handoff = None
+                continue
+            if self.received and (
+                op in ("place", "transfer", "return")
+                or op == "open"
+                and step.get("arm", self.gripper.side) == self.gripper.side
+            ):
+                if key and key != self.held:
+                    raise ValueError("接收手持有的物体与命令不符")
+                if op == "transfer" and step["target"] not in (*STATIONS, TRAY):
+                    raise ValueError("目标无法承托，保持夹持")
+                if (
+                    op == "transfer"
+                    and step["target"] in STATIONS
+                    and self.occupant(step["target"]) not in (None, key)
+                ):
+                    raise ValueError("目标已被占用，保持夹持")
+                yield from self.received.place(step)
+                continue
             if (
                 self.held
                 and self.gripper.side == "left"
@@ -463,10 +525,18 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
                     "place",
                     "weigh",
                     "optical",
-                    "request_release",
                 )
             ):
                 raise ValueError("左手持物，请先使用左手释放")
+            if (
+                self.received
+                and op in ("reach", "move")
+                and step.get("arm", "right") == self.gripper.side
+            ):
+                side = self.gripper.side
+                current = self.wbc.pose(self, side)
+                yield {**dict(zip(("roll", "pitch", "yaw"), current[3:])), **step, "arm": side}
+                continue
             if op in ("reach", "track"):
                 data = step.copy()
                 if op == "track":
@@ -485,7 +555,7 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
                 if step.get("target_id") != TRAY:
                     raise ValueError("未指定跟踪托盘")
                 self.guard.release.required = True
-                yield {"op": "open"}
+                yield {"op": "open", "arm": step.get("arm", "right")}
                 continue
             if op == "transfer" and step.get("target") == TRAY:
                 if not self.held or key != self.held:
@@ -736,7 +806,12 @@ class WetCell(Execution, RoomTasks, BodyMotion, FreeMotion, WetPlant):
 
     def _contacts(self):
         self.touch.update(self)
-        self.gripper.feedback()
+        if self.handoff is not None:
+            self.handoff.feedback()
+        else:
+            self.gripper.feedback()
+        if not self.held:
+            self.received = None
 
     def steer(self, command):
         return self.skills.update(command)

@@ -23,6 +23,8 @@ class PredictedOutcome:
     tcp: tuple
     orientation: tuple
     remaining_s: float
+    grasp_revision: int = 0
+    owners: tuple = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +62,7 @@ class Lookahead:
             or e.error
             or e.recovery_required
             or snapshot.robot["workspace"] != "wet"
+            or g.transfer_phase
             or g.releasing
             or g.lost_ticks
             or (g.object_id and not g.stable)
@@ -80,6 +83,8 @@ class Lookahead:
             tuple(target["tcp"]),
             tuple(target["orientation"]),
             e.remaining_s,
+            g.revision,
+            g.owners,
         )
 
     @staticmethod
@@ -121,7 +126,9 @@ class Lookahead:
         ):
             return GuardDecision(False, "场景或读数已变化")
         if (
-            (g.object_id, g.source) != (p.held, p.source)
+            (g.object_id, g.source, g.revision, g.owners)
+            != (p.held, p.source, p.grasp_revision, p.owners)
+            or g.transfer_phase
             or g.releasing
             or g.lost_ticks
             or (g.object_id and not g.stable)

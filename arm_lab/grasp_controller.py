@@ -52,9 +52,13 @@ class GraspController:
     def enter(self, phase):
         self.phase = phase
         self.revision += 1
+        self.c.expected = None
+        self.c.discard_candidate("持物版本变化")
 
     def interrupted(self):
         """Stop the trajectory, keep the existing motor preload under P2."""
+        if self.c.handoff is not None:
+            return
         if self.c.held and self.phase in ("Lift", "Unload"):
             self.enter("Maintain")
         elif not self.c.held and self.phase not in ("Release", "Lost"):
@@ -220,7 +224,7 @@ class GraspController:
         if c.releasing:
             if not t.opposed or t.key != c.held:
                 c.held = None
-                self.revision += 1
+                self.enter("Release")
             return
         if t.key != c.held or not t.opposed:
             c._lost += 1
@@ -237,6 +241,8 @@ class GraspController:
 
     def regulate(self):
         c = self.c
+        if c.handoff is not None or c.received is not None:
+            return
         if not c.held or c.releasing or self.normal is None:
             self.speed = 1.0
             return

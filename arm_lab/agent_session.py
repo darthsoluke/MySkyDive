@@ -91,6 +91,9 @@ class Session:
                 "active_action": dict(view.cell.frame.execution.active_action or {}),
                 "phase": view.cell.frame.execution.state,
                 "held": state["held"],
+                "owners": list(view.cell.frame.grasp.owners),
+                "grasp_revision": view.cell.frame.grasp.revision,
+                "transfer_phase": view.cell.frame.grasp.transfer_phase,
                 "contacts": view.cell.frame.grasp.contacts,
                 "stable": view.cell.frame.grasp.stable,
                 "route_index": view.cell.frame.execution.route_index,
@@ -141,6 +144,8 @@ class Session:
             }
             if state["route_mm"]:
                 outcome["route_mm"] = state["route_mm"]
+            if detail["action"]["op"] == "handoff":
+                outcome["handoff"] = state["handoff"]
             if state.get("finger_push_mm"):
                 outcome["pushed"] = state["finger_push_mm"]
             if current["mode"] == "pen":

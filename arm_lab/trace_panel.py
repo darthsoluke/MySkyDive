@@ -1,5 +1,6 @@
 """Read-only event log for the G1 simulation viewport."""
 
+from planning_track import HANDOFF_PHASES, owner_label
 from PyQt6.QtCore import QEvent, Qt, QTime
 from PyQt6.QtGui import QColor, QTextBlockFormat, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import (
@@ -12,6 +13,7 @@ from PyQt6.QtWidgets import (
 )
 
 COLORS = {
+    "交接": "#83f5ef",
     "本地急停": "#ff9082",
     "拒绝": "#ffb874",
     "字幕": "#83f5ef",
@@ -99,6 +101,11 @@ class TracePanel(QFrame):
 
     def clear(self):
         self.log.clear()
+
+    def handoff(self, phase, frame):
+        title = HANDOFF_PHASES.get(phase, phase)
+        owner = owner_label(frame.grasp.owners)
+        self.add("交接", " · ".join(filter(None, (title, owner, frame.grasp.object_id))))
 
     def add(self, kind: str, text: str):
         # A separate cursor preserves the user's selection. insertText never parses model HTML.

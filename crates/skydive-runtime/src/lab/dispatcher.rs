@@ -177,7 +177,9 @@ where
                 }
                 let kind = input.get("kind").map_or(Some(""), Value::as_str);
                 let slot = match (op, kind) {
-                    (Some("models" | "providers"), Some("" | "metadata")) => Slot::Metadata,
+                    (Some("models" | "providers" | "validate_plan"), Some("" | "metadata")) => {
+                        Slot::Metadata
+                    }
                     (Some("plan"), Some("" | "foreground")) => Slot::Foreground,
                     (Some("plan"), Some("speculative")) => Slot::Speculative,
                     _ => {

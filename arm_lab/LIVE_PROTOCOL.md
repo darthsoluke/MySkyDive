@@ -30,11 +30,30 @@
 
 音频模式每次启动默认 off。pipe 不访问设备，接收 audio_out 的 24 kHz PCM16。device 在进程 L 内打开输入和输出，使用播放回调计时。Duplex 在音频开启且缺少输入时每 200 ms 补静音。直播画面只来自仿真传感器。
 
+## 双臂能力协商
+
+默认工具集合包含 11 项。客户端可以在 `live_providers` 与 `live_open` 中声明 `capabilities`，随后检查 `providers` 与 `connected` 回传的能力和工具列表。GUI 请求 `bimanual`，每次重连重新确认。
+
+```jsonl
+{"v":1,"op":"live_providers","capabilities":["bimanual"]}
+{"v":1,"op":"live_open","live_id":"dual","generation":1,"model":"gemini-4-live","audio_mode":"off","capabilities":["bimanual"]}
+```
+
+双臂模式增加 `move` 和 `handoff`，并允许 `reach`、`move`、`track`、`amend`、`slow`、`hold`、`cancel_action`、`request_release` 指定 `arm`。交接的参数示例为 `{"object":"bottle","from":"right","to":"left","context_version":7}`，版本必须来自当前观测。
+
+`observe` 提供 `left_tcp_mm`、`grasp_revision` 和 `handoff`。交接摘要包含 `owners`、`phase`、`release_permitted`，以及 `left` 和 `right` 各自的 `contacts`、`support_ratio`、`slip_risk`。承载比例取重力方向上的支撑分量。更换物体、持物手或交接阶段会刷新上下文并使旧工具失效。保持后重新观察，再以新调用 ID 发起相同方向的交接。
+
+离线可将以下请求发给 `myskydive lab` 验证规划动作。该操作仅解析和校验，不调用模型或执行运动。
+
+```jsonl
+{"id":1,"op":"validate_plan","objects":[{"id":"bottle"}],"plan":[{"op":"handoff","object":"bottle","from":"right","to":"left"}]}
+```
+
 ## 工具生命周期
 
 tool_call 携带 call_id、name、arguments 和六个标识。模型在 arguments 中回传 context_version，桥接层先校验再移除。observe 可以用版本 0 查询当前版本。其余调用须匹配公布的版本。每一代最多记录 4096 个调用 ID，最多 64 个待决请求。accepted 表示进入请求处理流程，动作结果以控制端反馈为准。Duplex 和 observe 通过工具结果返回本地反馈，其他调用先回执，再发送完成事件。
 
-允许的工具为 observe、gaze、track、reach、amend、slow、hold、cancel_action、request_plan、request_release、report。单位为毫米和度。模型无法指定优先级、资源锁或相机窗口。request_plan 交由独立的深度规划器。request_release 仍须通过 Process C 的承托和新鲜观测检查。
+默认工具为 observe、gaze、track、reach、amend、slow、hold、cancel_action、request_plan、request_release、report。单位为毫米和度。模型无法指定优先级、资源锁或相机窗口。request_plan 交由独立的深度规划器。request_release 仍须通过 Process C 的承托和新鲜观测检查。
 
 输出类型还包括 transcript、tool_cancelled、interrupted、local_stop、stats、error、reconnecting 和 closed。普通打断清除待播放音频并取消相关待决工具，保留连接。speech 和 response 不改变物理任务。action 和 task 发出本地受控制动并撤销过期规划。stop 和停止词触发 local_stop，退出后需人工重新开启。
 

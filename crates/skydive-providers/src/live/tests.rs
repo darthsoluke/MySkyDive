@@ -10,9 +10,9 @@ use tokio_tungstenite::{accept_async, tungstenite::Message};
 
 #[test]
 fn registrations_and_distinct_schemas() {
-    let g = gemini_live::setup(Some("resume-test"));
-    let d = gemini_duplex::setup();
-    let o = openai_realtime::setup();
+    let g = gemini_live::setup(Capabilities::default(), Some("resume-test"));
+    let d = gemini_duplex::setup(Capabilities::default());
+    let o = openai_realtime::setup(Capabilities::default());
     assert_eq!(g["setup"]["sessionResumption"]["handle"], "resume-test");
     assert!(g["setup"]["contextWindowCompression"]["slidingWindow"].is_object());
     assert_eq!(d["store"], false);
@@ -109,7 +109,7 @@ fn bounded_call_history() {
     assert!(e.seen.len() <= 4096);
 }
 
-async fn exercise(model: Model) {
+async fn exercise(model: Model, caps: Capabilities) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
@@ -132,6 +132,17 @@ async fn exercise(model: Model) {
         }
         let setup = receive!();
         assert!(!setup.to_string().contains("desktop"));
+        let declarations = match model {
+            Model::OpenAi => &setup["session"]["tools"],
+            Model::Gemini => &setup["setup"]["tools"][0]["functionDeclarations"],
+            Model::Duplex => &setup["tools"],
+        };
+        assert_eq!(
+            declarations.as_array().unwrap().len(),
+            if caps.bimanual { 13 } else { 11 }
+        );
+        let reach = &declarations[3]["parameters"]["properties"];
+        assert_eq!(reach["arm"].is_object(), caps.bimanual);
         let ready = match model {
             Model::OpenAi => {
                 assert_eq!(setup["type"], "session.update");
@@ -151,18 +162,23 @@ async fn exercise(model: Model) {
         for i in 0..100 {
             assert!(receive!().to_string().contains("pcm"));
             let id = i.to_string();
-            let args = json!({"context_version":i,"speed_scale":0.4});
+            let name = if caps.bimanual { "handoff" } else { "slow" };
+            let args = if caps.bimanual {
+                json!({"context_version":i,"object":"jar","from":"left","to":"right"})
+            } else {
+                json!({"context_version":i,"speed_scale":0.4})
+            };
             let (call, stop) = match model {
                 Model::Gemini => (
-                    json!({"toolCall":{"functionCalls":[{"id":id,"name":"slow","args":args}]}}),
+                    json!({"toolCall":{"functionCalls":[{"id":id,"name":name,"args":args}]}}),
                     json!({"serverContent":{"interrupted":true}}),
                 ),
                 Model::Duplex => (
-                    json!({"event_type":"function_call","call_id":id,"name":"slow","arguments":args}),
+                    json!({"event_type":"function_call","call_id":id,"name":name,"arguments":args}),
                     json!({"event_type":"output.interrupted"}),
                 ),
                 Model::OpenAi => (
-                    json!({"type":"response.function_call_arguments.done","call_id":id,"name":"slow","arguments":args.to_string()}),
+                    json!({"type":"response.function_call_arguments.done","call_id":id,"name":name,"arguments":args.to_string()}),
                     json!({"type":"input_audio_buffer.speech_started"}),
                 ),
             };
@@ -175,7 +191,7 @@ async fn exercise(model: Model) {
             }
         }
     });
-    let mut session = Session::mock(model, &url).await.unwrap();
+    let mut session = Session::mock(model, &url, caps).await.unwrap();
     for _ in 0..2 {
         session
             .send(json!({"op":"live_frame","data":"jpeg"}))
@@ -190,7 +206,8 @@ async fn exercise(model: Model) {
         let tool = session.recv().await.unwrap();
         assert_eq!(tool["type"], "tool_call");
         assert_eq!(tool["context_version"], i);
-        session.send(json!({"op":"live_tool_result","call_id":tool["call_id"],"name":"slow","result":{"accepted":true}})).await.unwrap();
+        assert_eq!(tool["name"], if caps.bimanual { "handoff" } else { "slow" });
+        session.send(json!({"op":"live_tool_result","call_id":tool["call_id"],"name":tool["name"],"result":{"accepted":true}})).await.unwrap();
         assert_eq!(session.recv().await.unwrap()["type"], "interrupted");
         session
             .send(json!({"op":"live_interrupt","scope":"speech","played_ms":0}))
@@ -201,19 +218,42 @@ async fn exercise(model: Model) {
 }
 #[tokio::test]
 async fn gemini_loopback() {
-    timeout(Duration::from_secs(10), exercise(Model::Gemini))
-        .await
-        .unwrap()
+    timeout(
+        Duration::from_secs(10),
+        exercise(Model::Gemini, Capabilities::default()),
+    )
+    .await
+    .unwrap()
 }
 #[tokio::test]
 async fn duplex_loopback() {
-    timeout(Duration::from_secs(10), exercise(Model::Duplex))
-        .await
-        .unwrap()
+    timeout(
+        Duration::from_secs(10),
+        exercise(Model::Duplex, Capabilities::default()),
+    )
+    .await
+    .unwrap()
 }
 #[tokio::test]
 async fn openai_loopback() {
-    timeout(Duration::from_secs(10), exercise(Model::OpenAi))
-        .await
-        .unwrap()
+    timeout(
+        Duration::from_secs(10),
+        exercise(Model::OpenAi, Capabilities::default()),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn bimanual_negotiation_all_models() {
+    let enabled = Capabilities { bimanual: true };
+    timeout(Duration::from_secs(15), async {
+        tokio::join!(
+            exercise(Model::OpenAi, enabled),
+            exercise(Model::Gemini, enabled),
+            exercise(Model::Duplex, enabled),
+        );
+    })
+    .await
+    .unwrap();
 }

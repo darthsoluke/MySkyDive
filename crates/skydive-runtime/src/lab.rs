@@ -16,9 +16,9 @@ use std::time::{Duration, Instant};
 mod dispatcher;
 pub mod live_bridge;
 mod live_protocol;
-mod live_tools;
 #[cfg(test)]
 mod live_tests;
+mod live_tools;
 
 const POLICY: &str = r#"你是 MSD 智元 G1 在封闭物理仿真中的控制器。只操作虚拟场景，不控制桌面、相机、外部工具或实体设备，不设计化学或生物实验流程。
 本轮任务由 prompt 和人类 interjection 给出。replace 表示用户已撤销旧目标，优先执行最新改道要求。append 表示当前动作完成后接续追加目标。改道时保留夹持，不重复抓取已持有的物体。measuring_set 是已摆满器皿的量器托盘，不能承托新物品。托盘不可承托或目标被占用时，保持夹持，空计划说明具体原因，禁止擅自替换成 A 区或别处。明确指定 A 区时若已持瓶可直接 transfer，无须先松开。
@@ -28,11 +28,12 @@ mode=next 时是闭环控制。feedback 是本轮已发生的动作、成败与�
 mode=batch 时可一次返回按顺序执行的多个动作。
 以下为动作字段说明，? 表示可省略，JSON 中参数与 op 同级，例如 {"op":"wait","seconds":0.3}，不得写成函数或嵌套 args。位置、开度与长度用毫米，角度用度，时间用秒。
 · navigate(object) 自动规划避障路线并停在目标旁、朝向目标。去已知物体或设备旁请直接用 navigate，不要把物体坐标当作底盘偏移。route_mm 是本次执行的路线点，坐标与 base_center_mm 一致。drive(forward?,right?,turn?) 为相对行驶，前进、向右及左转为正。drive(x?,y?,yaw?) 是相对初始中心 [195,365] 的绝对偏移与朝向，初始前方为 -Y、左方为 +X。两组参数分别使用。state.bench_parking 给出中央实验台四侧已验证可达的 drive 目标，home 为初始侧，far 为对侧，left 和 right 是侧边。去另一侧时根据 feedback.start_body 判断起点，直接使用对侧目标，底盘自动绕行。已经到达目标就停止，不要往回走。
-· pick(object) 自动靠近、必要时拆下、夹起并保持。只说夹起就停在夹持状态。transfer(object,target) 搬到指定目标。place(object,x,y,z?) 放到任意坐标，可选 z 为承托面高度。return(object) 放回起点。throw(object,direction?,speed?) 向外抛出，方向为三维向量，速度为毫米/秒。“扔掉”优先直接 throw 当前夹持物，默认抛向回收箱。drop(object) 原地释放。动作自带抓取，已持有时接续。
+· handoff(object,from,to) 仅支持 bottle、jar、cube。确认当前持有手 from 与接收手 to 不同，交接期间等待本地触觉守卫完成承载转移。禁止自行用 open 或 drop 模拟交接。完成后按新持有手接续操作。
+· pick(object,arm?,strategy?) 可选 wrap、power、tripod、precision。自动靠近、必要时拆下、夹起并保持。只说夹起就停在夹持状态。transfer(object,target) 搬到指定目标。place(object,x,y,z?) 放到任意坐标，可选 z 为承托面高度。return(object) 放回起点。throw(object,direction?,speed?) 向外抛出，方向为三维向量，速度为毫米/秒。“扔掉”优先直接 throw 当前夹持物，默认抛向回收箱。drop(object) 原地释放。动作自带抓取，已持有时接续。
 · interact(object,action) 操作设备或道具。action 取 open、close、on、off、push、pull、rotate、fill、empty、break、restore、detach、lift、lower、turn、repair、toggle。砸碎用 break。inspect(object) 在界面查看。
 · weigh(object) 在 B 区接触称重。optical(object) 在 C 区模拟可见光透射率。测量自带送到工位。仅说“做个实验”可对夹持或选中物体做无损称重。读数以 state.results 为准。
 · fold(object,part?) 叠 T 恤，object 为 shirt，part 可用 all、left、right、bottom，默认 all。unfold(object) 展开。可自动切换衣物台。
-· move(x,y,z,roll?,pitch?,yaw?,duration?) 右手 TCP 绝对位置及相对朝下姿态的角度。joints(angles,arm?,duration?) 一条机械臂的七个关节角数组。grip(gap,arm?,duration?) 设置开度。open(arm?)、close(arm?) 开合手爪。arm 为 left 或 right，省略时是 right。body(x?,y?,yaw?,lift?,waist?,head_yaw?,head_pitch?,duration?) 机身高度、腰、头或底盘。wait(seconds) 等待，home() 回位。
+· move(arm?,x,y,z,roll?,pitch?,yaw?,duration?) 或 reach(arm?,x,y,z,roll?,pitch?,yaw?,duration?) 指定手 TCP 绝对位置及相对朝下姿态的角度。joints(angles,arm?,duration?) 一条机械臂的七个关节角数组。grip(gap,arm?,duration?) 设置开度。open(arm?)、close(arm?) 开合手爪。arm 为 left 或 right，省略时是 right。body(x?,y?,yaw?,lift?,waist?,head_yaw?,head_pitch?,duration?) 机身高度、腰、头或底盘。wait(seconds) 等待，home() 回位。
 · 手腕原地连续自转用 move，保持 state.tcp_mm 的 x、y、z，绕朝下的工具轴指定完整 yaw 角。例如原地旋转两圈用 yaw=720，不能取模成 0。roll 是侧翻，固定 TCP 时无法用 roll=720 连续自转。转笔用 spin，底盘旋转用 drive。
 · hand(arm,angles,duration?) 单手 22 个角度，arm 必填。依次为拇指 CMC_FE、CMC_AA、MCP_FE、MCP_AA、IP，食指、中指、无名指各 MCP_FE、MCP_AA、PIP、DIP，小指 CMC、MCP_FE、MCP_AA、PIP、DIP。
 · spin(degrees) 手中转笔，相对角度带符号，整圈为 360°。根据 state.dex 的 accumulated_deg 和本轮起点判断实际进度。mode=next 时每步绝对值不超过 120°，只转剩余角度，达到目标即停。
@@ -273,7 +274,7 @@ impl Request {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Arm {
     Right,
@@ -288,6 +289,15 @@ enum Face {
     B,
     R,
     L,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum GraspStrategy {
+    Wrap,
+    Power,
+    Tripod,
+    Precision,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -372,6 +382,15 @@ enum Action {
     },
     Pick {
         object: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arm: Option<Arm>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        strategy: Option<GraspStrategy>,
+    },
+    Handoff {
+        object: String,
+        from: Arm,
+        to: Arm,
     },
     Weigh {
         object: String,
@@ -433,6 +452,23 @@ enum Action {
         duration: Option<f64>,
     },
     Move {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arm: Option<Arm>,
+        x: f64,
+        y: f64,
+        z: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        roll: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pitch: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        yaw: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        duration: Option<f64>,
+    },
+    Reach {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        arm: Option<Arm>,
         x: f64,
         y: f64,
         z: f64,
@@ -508,7 +544,7 @@ impl Plan {
             let valid = match action {
                 Action::Navigate { object }
                 | Action::Interact { object, .. }
-                | Action::Pick { object }
+                | Action::Pick { object, .. }
                 | Action::Fold { object, .. }
                 | Action::Unfold { object }
                 | Action::Weigh { object }
@@ -518,6 +554,20 @@ impl Plan {
                 | Action::Drop { object }
                 | Action::Throw { object, .. }
                 | Action::Place { object, .. } => known(object),
+                Action::Handoff { object, from, to } => {
+                    ensure!(
+                        from != to && matches!(object.as_str(), "bottle" | "jar" | "cube"),
+                        "交接需指定可交接物体和不同的两只手"
+                    );
+                    known(object)
+                }
+                Action::Move { duration, .. } | Action::Reach { duration, .. } => {
+                    ensure!(
+                        duration.is_none_or(|s| (0.002..=120.).contains(&s)),
+                        "动作时长越界"
+                    );
+                    true
+                }
                 Action::Transfer { object, target } => known(object) && known(target),
                 Action::Scramble { count: Some(n) } => {
                     ensure!((1..=20).contains(n), "随机打乱次数为 1 至 20");
@@ -616,6 +666,12 @@ async fn handle(
     cache: LabClient,
     progress: dispatcher::Progress,
 ) -> Result<Value> {
+    if value["op"] == "validate_plan" {
+        let objects = value["objects"].as_array().context("缺少场景对象")?;
+        let raw = json!({"plan":value["plan"],"message":""});
+        let plan = Plan::from_model(&raw.to_string(), objects)?;
+        return Ok(json!({"id":id,"plan":plan.plan}));
+    }
     let (cfg, _) = GuiConfig::load_or_default().context("无法读取 MSD 本机设置")?;
     let env = load_env_credentials();
     if value["op"] == "providers" {
@@ -818,6 +874,33 @@ mod tests {
         let response = json!({"message":"模拟搬运","plan":plan});
         let result = Plan::from_model(&response.to_string(), &rows).unwrap();
         assert_eq!(serde_json::to_value(result.plan).unwrap(), plan);
+    }
+
+    #[test]
+    fn bimanual_plan_contract() {
+        let rows = [json!({"id":"jar"}), json!({"id":"shirt"})];
+        let parse = |actions: Value| {
+            Plan::from_model(&json!({"plan":actions,"message":""}).to_string(), &rows)
+        };
+        let actions = json!([
+            {"op":"pick","object":"jar"},
+            {"op":"pick","object":"jar","arm":"right","strategy":"power"},
+            {"op":"handoff","object":"jar","from":"right","to":"left"},
+            {"op":"reach","x":3.0,"y":4.0,"z":150.0,"arm":"left","roll":1.0,"duration":2.0},
+            {"op":"move","x":3.0,"y":4.0,"z":150.0,"arm":"left","yaw":720.0}
+        ]);
+        assert_eq!(json!(parse(actions.clone()).unwrap().plan), actions);
+        for bad in [
+            json!({"op":"handoff","object":"jar","from":"left","to":"left"}),
+            json!({"op":"handoff","object":"shirt","from":"left","to":"right"}),
+            json!({"op":"handoff","object":"cube","from":"left","to":"right"}),
+            json!({"op":"pick","object":"jar","arm":"both"}),
+            json!({"op":"pick","object":"jar","strategy":"glue"}),
+            json!({"op":"reach","x":0,"y":0,"z":0,"duration":-1}),
+            json!({"op":"move","x":0,"y":0,"z":0,"override":true}),
+        ] {
+            assert!(parse(json!([bad])).is_err())
+        }
     }
 
     #[test]

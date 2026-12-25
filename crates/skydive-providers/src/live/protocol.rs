@@ -25,6 +25,7 @@ impl Model {
 }
 #[derive(Default)]
 pub struct Events {
+    pub caps: super::Capabilities,
     pub queue: VecDeque<Value>,
     pub seen: HashSet<String>,
     pub continue_after: bool,
@@ -52,11 +53,7 @@ impl Events {
         let (Some(id), Some(name)) = (id.as_str(), name.as_str()) else {
             return;
         };
-        if id.is_empty()
-            || id.len() > 256
-            || !super::TOOLS.contains(&name)
-            || self.seen.contains(id)
-        {
+        if id.is_empty() || id.len() > 256 || self.seen.contains(id) {
             return;
         }
         // Rotate the generation before dropping old IDs, never evict and replay.
@@ -69,7 +66,7 @@ impl Events {
         } else {
             args.clone()
         };
-        if !arguments.is_object() {
+        if !self.caps.permits(name, &arguments) {
             return;
         }
         self.seen.insert(id.to_owned());

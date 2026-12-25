@@ -5,7 +5,7 @@ mod gemini_live;
 mod openai_realtime;
 mod protocol;
 mod transport;
-pub use capabilities::TOOLS;
+pub use capabilities::{Capabilities, TOOLS};
 pub use transport::Session;
 #[cfg(test)]
 mod tests;

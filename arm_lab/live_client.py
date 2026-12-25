@@ -56,6 +56,7 @@ class LiveClient(QObject):
                 "model": model,
                 "live_id": context.live_id,
                 "audio_mode": "device",
+                "capabilities": ["bimanual"],
                 "generation": 1,
             }
         )

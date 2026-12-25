@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use skydive_providers::live::Capabilities;
 pub const MODELS: [&str; 3] = ["gemini-live-duplex-1", "gemini-4-live", "gpt-realtime-2.1"];
 pub const STAMP: [&str; 6] = [
     "live_id",
@@ -31,6 +32,14 @@ pub(super) fn sensitive(v: &Value) -> bool {
         _ => false,
     }
 }
+pub fn capabilities(v: &Value) -> Capabilities {
+    Capabilities {
+        bimanual: v["capabilities"]
+            .as_array()
+            .is_some_and(|xs| xs.iter().any(|x| x == "bimanual")),
+    }
+}
+
 pub fn parse(line: &str) -> Option<Value> {
     if line.len() > 1_500_000 {
         return None;
@@ -43,6 +52,7 @@ pub fn parse(line: &str) -> Option<Value> {
                     k.as_str(),
                     "v" | "op"
                         | "model"
+                        | "capabilities"
                         | "audio_mode"
                         | "data"
                         | "text"
@@ -59,6 +69,13 @@ pub fn parse(line: &str) -> Option<Value> {
         })
     {
         return None;
+    }
+    if let Some(list) = v.get("capabilities") {
+        if !matches!(v["op"].as_str(), Some("live_providers" | "live_open"))
+            || !list.as_array()?.iter().all(|x| x == "bimanual")
+        {
+            return None;
+        }
     }
     for k in &STAMP[1..] {
         if v.get(k).is_some_and(|x| x.as_u64().is_none()) {

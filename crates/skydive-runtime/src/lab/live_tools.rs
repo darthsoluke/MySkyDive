@@ -1,18 +1,25 @@
 use super::live_protocol;
 use serde_json::{json, Value};
-use skydive_providers::live::TOOLS;
+use skydive_providers::live::Capabilities;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub struct Registry {
+    caps: Capabilities,
     seen: HashSet<String>,
     pending: HashMap<String, String>,
 }
 impl Registry {
+    pub fn new(caps: Capabilities) -> Self {
+        Self {
+            caps,
+            ..Self::default()
+        }
+    }
     pub fn start(&mut self, ev: &mut Value, s: &Value) -> Option<Value> {
         let id = ev["call_id"].as_str()?.to_owned();
         let name = ev["name"].as_str()?.to_owned();
-        if !TOOLS.contains(&name.as_str())
+        if !self.caps.permits(&name, &ev["arguments"])
             || self.seen.len() >= 4096
             || !self.seen.insert(id.clone())
         {

@@ -5,6 +5,27 @@ import time
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+HANDOFF_PHASES = {
+    "SourceStable": "源手握稳",
+    "PlanSharedPose": "规划交接位",
+    "MoveToExchange": "移至交接位",
+    "ReceiverApproach": "接收手靠近",
+    "ReceiverContact": "接收手接触",
+    "DualSupport": "双手共持",
+    "LoadTransfer": "转移载荷",
+    "SourceUnload": "源手卸载",
+    "SourceRetreat": "源手撤离",
+    "ReceiverStable": "接收手握稳",
+}
+
+
+def owner_label(owners):
+    if len(owners) == 2:
+        return "双手"
+    if owners:
+        return "左手" if owners[0] == "left" else "右手"
+    return ""
+
 
 class PlanningTrack(QWidget):
     def __init__(self):
@@ -48,4 +69,11 @@ class PlanningTrack(QWidget):
         e = frame.execution
         phase = "暂停" if e.paused else e.state.value
         op = (e.active_action or {}).get("op", "")
-        self.motion.setText(f"›  {phase}  {op}" + (f"  {e.progress:.0%}" if op else ""))
+        g = frame.grasp
+        owner = owner_label(g.owners)
+        if g.transfer_phase:
+            title = HANDOFF_PHASES.get(g.transfer_phase, g.transfer_phase)
+            text = ("暂停  " if e.paused else "") + title
+        else:
+            text = f"{phase}  {op}" + (f"  {e.progress:.0%}" if op else "")
+        self.motion.setText("›  " + text + (" · " + owner if owner else ""))

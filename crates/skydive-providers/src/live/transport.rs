@@ -1,6 +1,7 @@
 use super::{
     gemini_duplex, gemini_live, openai_realtime,
     protocol::{Events, Model},
+    Capabilities,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -54,13 +55,21 @@ async fn read(ws: &mut Ws) -> Result<Value, String> {
 }
 impl Session {
     pub async fn connect(model: &str, key: &str, resume: Option<&str>) -> Result<Self, String> {
+        Self::connect_with(model, key, resume, Capabilities::default()).await
+    }
+    pub async fn connect_with(
+        model: &str,
+        key: &str,
+        resume: Option<&str>,
+        caps: Capabilities,
+    ) -> Result<Self, String> {
         let m = Model::parse(model)?;
         if key.trim().is_empty() {
             return Err("missing live API key".into());
         }
         timeout(
             Duration::from_secs(15),
-            Self::handshake(m, key, resume, m.endpoint()),
+            Self::handshake(m, key, resume, m.endpoint(), caps),
         )
         .await
         .map_err(|_| "live handshake timeout")?
@@ -70,6 +79,7 @@ impl Session {
         key: &str,
         resume: Option<&str>,
         endpoint: &str,
+        caps: Capabilities,
     ) -> Result<Self, String> {
         let mut req = endpoint
             .into_client_request()
@@ -92,10 +102,10 @@ impl Session {
                 if read(&mut ws).await?["type"] != "session.created" {
                     return Err("expected session.created".into());
                 }
-                openai_realtime::setup()
+                openai_realtime::setup(caps)
             }
-            Model::Gemini => gemini_live::setup(resume),
-            Model::Duplex => gemini_duplex::setup(),
+            Model::Gemini => gemini_live::setup(caps, resume),
+            Model::Duplex => gemini_duplex::setup(caps),
         };
         write(&mut ws, setup).await?;
         loop {
@@ -115,14 +125,17 @@ impl Session {
         Ok(Self {
             ws,
             model,
-            events: Events::default(),
+            events: Events {
+                caps,
+                ..Events::default()
+            },
             last_frame: None,
             resume: None,
         })
     }
     #[cfg(test)]
-    pub(super) async fn mock(model: Model, url: &str) -> Result<Self, String> {
-        Self::handshake(model, "unit-test", None, url).await
+    pub(super) async fn mock(model: Model, url: &str, caps: Capabilities) -> Result<Self, String> {
+        Self::handshake(model, "unit-test", None, url, caps).await
     }
     pub async fn send(&mut self, command: Value) -> Result<(), String> {
         if command["op"] == "live_frame" {

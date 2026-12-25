@@ -91,6 +91,9 @@ class ReleaseGuard:
         return np.array(o.position_mm, float)
 
     def check(self, c):
+        self.check_support(c)
+
+    def check_support(self, c):
         p = self.target(TRAY)
         o = self.observation
         tray = c.tray
@@ -120,13 +123,45 @@ class ReleaseGuard:
             if key != c.held and np.all(abs(c.position(key)[:2] - tray.xy) < np.array(HALF) + 24):
                 raise ValueError("托盘已被占用")
 
+    def check_handoff(self, c, key, source, receiver, revision):
+        """Check the actual load-bearing contacts again at the release edge."""
+        skill = c.handoff
+        if (
+            not skill
+            or (skill.key, skill.source, skill.receiver) != (key, source, receiver)
+            or (source, receiver) not in (("left", "right"), ("right", "left"))
+            or skill.phase != "LoadTransfer"
+            or set(skill.owners) != {source, receiver}
+            or c.held != key
+            or key not in c.bodies
+            or c.gripper.side != source
+            or revision != c.gripper.revision
+            or skill.revision != revision
+        ):
+            raise ValueError("交接对象、持物方或授权版本已改变")
+        hand = c.touch[receiver]
+        weight = c.m.body_mass[c.bodies[key].id] * np.linalg.norm(c.m.opt.gravity)
+        if (
+            hand.key != key
+            or not hand.opposed
+            or not hand.risk < 0.6
+            or not hand.support >= 0.95 * weight
+            or not skill.support_ratio >= 0.95
+            or not skill.stable_ticks * c.m.opt.timestep >= 0.05
+            or not skill.load_ticks * c.m.opt.timestep >= 0.1
+            or not 0 <= skill.tilt_deg <= 5.0
+        ):
+            raise ValueError("接收手承重、对向接触或姿态尚未稳定")
+
     def before_open(self, c):
+        if c.handoff is not None:
+            raise ValueError("交接中只允许通过承重确认卸载")
         if not c.held:
             return
         if self.required or np.all(abs(c.position(c.held)[:2] - c.tray.xy) <= HALF):
             self.required = True
             try:
-                self.check(c)
+                self.check_support(c)
             except ValueError as exc:
                 c.emit("release_denied", reason=str(exc), reobserve=True)
                 raise
@@ -143,6 +178,24 @@ class ActionConstraints:
         if not isinstance(step, dict):
             raise TypeError("动作格式无效")
         op = step.get("op")
+        if c.handoff and op not in ("handoff", "hold", "cancel", "stop", "gaze"):
+            raise ValueError("交接保持中，请先继续交接")
+        if op == "handoff":
+            if (
+                set(step) != {"op", "from", "to", "object"}
+                or (step["from"], step["to"]) not in (("right", "left"), ("left", "right"))
+                or step["object"] not in ("bottle", "jar", "cube")
+            ):
+                raise ValueError("请指定左右手交接方向及瓶、罐或校准块")
+            if c.handoff and (step["object"], step["from"], step["to"]) != (
+                c.handoff.key,
+                c.handoff.source,
+                c.handoff.receiver,
+            ):
+                raise ValueError("恢复操作必须匹配已暂停的交接")
+            return
+        if op == "request_release" and c.held and step.get("arm", "right") != c.gripper.side:
+            raise ValueError("请求释放的手未持物")
         if op in (
             "pick",
             "transfer",
@@ -202,6 +255,7 @@ class ActionConstraints:
             "reach",
             "track",
             "maintain_grasp",
+            "request_release",
         ):
             raise ValueError("动作不接受手臂字段")
         if op not in (
@@ -324,7 +378,10 @@ class ActionConstraints:
                     self.cartesian(side, np.r_[target, c.wbc.pose(c, side)[3:]])
                 return
             goal = vector([step.get(k) for k in "xyz"], 3)
-            angles = np.array([step.get(k, 0) for k in ("roll", "pitch", "yaw")])
+            initial = (
+                c.wbc.pose(c, side)[3:] if c.received and side == c.gripper.side else np.zeros(3)
+            )
+            angles = np.array([step.get(k, x) for k, x in zip(("roll", "pitch", "yaw"), initial)])
             if np.max(abs(angles)) > 3600:
                 raise ValueError("腕部旋转越界")
             if "arm" in step or not internal:

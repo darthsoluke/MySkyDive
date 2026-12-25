@@ -348,3 +348,43 @@ class CollisionGuard:
                     raise ValueError("双臂或环境扫掠净空不足")
                 stack.extend(((u + width / 2, width / 2), (u - width / 2, width / 2)))
         raise ValueError("无法认证扫掠净空")
+
+    def handoff_clearance(self, d, side, key):
+        """Certify the two physical hands, arm links and table independently
+        of the loaded body's ownership. Only the payload may be shared.
+        """
+        self._boxes(d)
+        a = self.gids[side]
+        b = np.r_[
+            self.gids["left" if side == "right" else "right"],
+            np.setdiff1d(self.scene, self.items[key]),
+            self.torso,
+        ]
+        first, second = np.repeat(a, len(b)), np.tile(b, len(a))
+        for ix in self._candidates(first, second, 0.001):
+            g, h = first[ix], second[ix]
+            dist = self._distance(d, g, h, 0.05)
+            if dist < 0.001:
+                if h < self.torso and self._mesh_separator(d, g, h):
+                    continue
+                raise ValueError(f"交接路径净空不足 {g} {h} {dist:.5f}")
+
+    def _mesh_separator(self, d, g, h):
+        # A degenerate GJK witness is not evidence of collision or separation.
+        # Project every convex vertex on candidate separating axes.
+        mesh = self.m.geom_dataid[[g, h]]
+        if min(mesh) < 0:
+            return False
+        axes = d.geom_xmat[[g, h]].reshape(2, 3, 3)
+        delta = d.geom_xpos[h] - d.geom_xpos[g]
+        normals = np.column_stack((axes[0], axes[1], delta / max(np.linalg.norm(delta), 1e-9)))
+        support = []
+        for j, i in enumerate(mesh):
+            start = self.m.mesh_vertadr[i]
+            v = self.m.mesh_vert[start : start + self.m.mesh_vertnum[i]]
+            support.append(v @ (axes[j].T @ normals))
+        left, right = support
+        shift = delta @ normals
+        return (right.min(0) + shift - left.max(0) > 0.001).any() or (
+            left.min(0) - shift - right.max(0) > 0.001
+        ).any()

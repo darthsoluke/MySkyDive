@@ -84,3 +84,37 @@ fn reject_cross_session_results_and_unknown_tools() {
     r.cancel("read");
     assert!(!r.finish(&v, &s));
 }
+
+#[test]
+fn bimanual_capability_is_explicit_and_session_scoped() {
+    let v=parse(r#"{"op":"live_open","model":"gemini-4-live","live_id":"demo","capabilities":["bimanual"]}"#).unwrap();
+    let state = stamp(&v);
+    assert!(parse(r#"{"op":"live_event","capabilities":["bimanual"]}"#).is_none());
+    assert!(parse(r#"{"op":"live_providers","capabilities":["desktop"]}"#).is_none());
+    assert_eq!(capabilities(&json!({})).names().len(), 11);
+    assert_eq!(capabilities(&v).names().len(), 13);
+    let mut extended = Registry::new(capabilities(&v));
+    let mut classic = Registry::default();
+    for (id, name, args) in [
+        (
+            "x",
+            "handoff",
+            json!({"object":"bottle","from":"right","to":"left","context_version":0}),
+        ),
+        (
+            "y",
+            "move",
+            json!({"x":1,"y":2,"z":100,"arm":"right","context_version":0}),
+        ),
+        ("z", "hold", json!({"arm":"left","context_version":0})),
+    ] {
+        let mut event = json!({"name":name,"call_id":id,"arguments":args});
+        assert!(classic.start(&mut event, &state).is_none());
+        assert_eq!(
+            extended.start(&mut event, &state).unwrap()["result"]["accepted"],
+            true
+        );
+    }
+    let mut invalid = json!({"name":"handoff","call_id":"bad","arguments":{"object":"jar","from":"left","to":"left","context_version":0}});
+    assert!(extended.start(&mut invalid, &state).is_none());
+}

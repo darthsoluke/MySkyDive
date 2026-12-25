@@ -74,6 +74,15 @@ jobs:
           python arm_lab/test_visual_servo.py
           python arm_lab/test_live_bridge.py
           python arm_lab/test_live_duplex.py
+          python arm_lab/test_joint_map.py
+          python arm_lab/test_tactile.py
+          python arm_lab/test_physical_grasp.py
+          python arm_lab/test_slip_reflex.py
+          python arm_lab/test_whole_body_control.py
+          python arm_lab/test_bimanual_reach.py
+          python arm_lab/test_handoff.py
+          python arm_lab/test_handoff_preemption.py
+          python arm_lab/test_live_bimanual.py
       - name: Exercise native graphics context
         if: runner.os == 'macOS'
         working-directory: arm_lab

@@ -1,16 +1,13 @@
-use super::{
-    capabilities::{declarations, POLICY},
-    protocol::Events,
-};
+use super::{protocol::Events, Capabilities};
 use serde_json::{json, Value};
 
-pub fn setup(resume: Option<&str>) -> Value {
+pub fn setup(caps: Capabilities, resume: Option<&str>) -> Value {
     let mut v = json!({"setup":{
     "model":"models/gemini-4-live",
     "generationConfig":{"responseModalities":["AUDIO"]},
     "inputAudioTranscription":{},"outputAudioTranscription":{},
-    "systemInstruction":{"parts":[{"text":POLICY}]},
-    "tools":[{"functionDeclarations":declarations(true)}],
+    "systemInstruction":{"parts":[{"text":caps.policy()}]},
+    "tools":[{"functionDeclarations":caps.declarations(true)}],
     "contextWindowCompression":{"slidingWindow":{}},"sessionResumption":{}
     }});
     if let Some(handle) = resume {

@@ -393,9 +393,11 @@ class Lab(QMainWindow):
             self.trace.add("实时", message)
             self.status(message, True)
         elif kind == "connected":
-            if ctx.connect(msg["generation"]):
+            if ctx.connect(msg["generation"], msg["capabilities"]):
                 self.tracks.set_live("在线")
-                self.trace.add("实时", self.live_model.currentText())
+                self.trace.add(
+                    "实时", self.live_model.currentText() + (" · 双臂" if ctx.bimanual else "")
+                )
                 self.publish_live()
         elif kind == "context_rejected":
             self.trace.add("拒绝", "上下文已过期")
@@ -762,7 +764,13 @@ class Lab(QMainWindow):
     @guarded
     def submit(self, checked=False):
         text = self.prompt.text().strip()
-        if text.strip(" .,!。！，").casefold() in ("停止", "停下", "紧急停止", "stop", "emergency stop"):
+        if text.strip(" .,!。！，").casefold() in (
+            "停止",
+            "停下",
+            "紧急停止",
+            "stop",
+            "emergency stop",
+        ):
             self.prompt.clear()
             self.stop()
             return
@@ -839,6 +847,8 @@ class Lab(QMainWindow):
 
     def collect_events(self):
         for event in self.cell.poll_events():
+            if event.kind == "handoff":
+                self.trace.handoff(event.detail["phase"], self.cell.frame)
             if event.kind in ("release_denied", "tracking_lost"):
                 self.trace.add("拒绝", event.detail.get("reason", "目标丢失，制动并重新观察"))
             self.coordinator.on_execution_event(event)

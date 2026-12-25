@@ -132,6 +132,10 @@ class Execution:
             self.emit("prefetch_discarded", reason=reason)
 
     def commit_candidate(self, candidate):
+        if self.handoff or (
+            candidate.prediction and candidate.prediction.grasp_revision != self.gripper.revision
+        ):
+            return CommitResult(False, "持物版本已变化")
         if self.skills.channels or self.skills.base:
             return CommitResult(False, "在线技能运行中")
         from lookahead import Lookahead
@@ -220,6 +224,8 @@ class Execution:
         for i, action in enumerate(plan):
             self.step_index = i
             self.expected = None
+            # Acquiring a handoff or placing an already received object
+            # requires the actual carrier's lease, not the default right hand.
             self.action = action.copy()
             self.progress = 0.0
             if i:
@@ -236,13 +242,18 @@ class Execution:
                 "maintain_grasp",
             ):
                 raise ValueError("请使用在线控制接口")
+            if self.received and action["op"] in ("transfer", "place", "return", "open"):
+                action = {"arm": self.gripper.side, **action}
+                self.action = action.copy()
             for side in self.skills.channels:
                 if side + "_arm" in resources(action):
                     raise ValueError("请先取消该侧的在线手臂目标")
             if self.skills.base and "base" in resources(action):
                 raise ValueError("底盘通道忙")
+            if self.skills.base and action["op"] == "handoff":
+                raise ValueError("交接前请停止底盘")
             owner = self.gripper.side if self.held else "right"
-            if owner + "_hand" in resources(action):
+            if action["op"] != "handoff" and owner + "_hand" in resources(action):
                 self.skills.arbiter.release("grasp")
             self.skills.admit(self.skills.envelope(action, self._source or CommandSource.HUMAN))
             # Once admitted, execution owns these resources until the segment completes.
@@ -375,26 +386,54 @@ class Execution:
                 p.drop_ticks,
                 False,
                 bool(p.stable >= 6 and not p.lost),
+                revision=self.gripper.revision,
             )
         if self.dex.cube.active:
             c = self.dex.cube
             return GraspState(
-                "puzzle" if c.contacts else None, "cube", int(c.contacts), 0, False, c.contacts >= 3
+                "puzzle" if c.contacts else None,
+                "cube",
+                int(c.contacts),
+                0,
+                False,
+                c.contacts >= 3,
+                revision=self.gripper.revision,
             )
         if self.shirt.attached:
-            return GraspState("shirt", "cloth", 1, 0, False, True)
+            return GraspState("shirt", "cloth", 1, 0, False, True, revision=self.gripper.revision)
         if self.world.carried:
-            return GraspState(self.world.carried, "prop", 1, 0, self.releasing, not self.releasing)
+            return GraspState(
+                self.world.carried,
+                "prop",
+                1,
+                0,
+                self.releasing,
+                not self.releasing,
+                revision=self.gripper.revision,
+            )
+
+        owners = (
+            tuple(self.handoff.owners)
+            if self.handoff
+            else ((self.gripper.side,) if self.held else ())
+        )
+        phase = self.handoff.phase if self.handoff else None
 
         def hand_state(side):
             data = self.touch[side]
-            owner = self.gripper.side == side
+            owner = side in owners
             held = self.held if owner else None
             return HandGrasp(
                 arm=side,
                 object_id=held,
-                phase=self.gripper.phase if owner else "Idle",
-                stable=bool(held and data.opposed and not self._lost and not self.releasing),
+                phase=phase or (self.gripper.phase if owner else "Idle"),
+                stable=bool(
+                    held
+                    and data.key == held
+                    and data.opposed
+                    and not self._lost
+                    and not self.releasing
+                ),
                 contacts=int(np.count_nonzero(data.force > 0.05)),
                 load_n=float(data.force.sum()),
                 support_n=float(data.support),
@@ -410,20 +449,21 @@ class Execution:
             self.releasing,
             bool(
                 self.held
-                and self.touch[self.gripper.side].opposed
+                and any(self.touch[k].opposed and self.touch[k].key == self.held for k in owners)
                 and not self._lost
                 and not self.releasing
             ),
             left=hand_state("left"),
             right=hand_state("right"),
-            owners=(self.gripper.side,) if self.held else (),
+            owners=owners,
+            transfer_phase=phase,
             revision=self.gripper.revision,
         )
 
     def forecast_motion(self, step):
         """Only the last deterministic segment of a single action can issue a forecast."""
         self.expected = None
-        if self.skills.channels or self.skills.base or "arm" in step:
+        if self.handoff or self.skills.channels or self.skills.base or "arm" in step:
             return
         if not self.single or self.fabric or self.dex.mode or self.world.moving or self.measuring:
             return

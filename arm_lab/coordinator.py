@@ -127,6 +127,8 @@ class Coordinator:
             self.track(("预取 · " if request[0] == "speculative" else "") + label, True)
 
     def on_observation(self, snapshot, session, make_request):
+        if self.spec and self.spec[1].grasp_revision != snapshot.grasp.revision:
+            self.invalidate("持物状态已改变")
         if (
             not self.enabled
             or not session
@@ -194,6 +196,8 @@ class Coordinator:
         return False
 
     def on_execution_event(self, e):
+        if e.kind == "handoff":
+            self.invalidate("交接阶段已改变", True)
         if e.kind == "prefetch_hit":
             self.staged = False
             self.metrics["hits"] += 1
